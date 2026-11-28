@@ -545,10 +545,17 @@
                 </div>
               <?php endif; ?>
 
-              <form method="post" action="<?=ROOT?>/course_details/enroll/<?=esc($row->slug)?>">
-                <?php csrf() ?>
-                <button type="submit" class="btn-enroll">Enroll Now</button>
-              </form>
+              <?php if (\Model\Auth::logged_in()): ?>
+                <form method="post" action="<?=ROOT?>/course_details/enroll/<?=esc($row->slug)?>">
+                  <?php csrf() ?>
+                  <button type="submit" class="btn-enroll">Enroll Now</button>
+                </form>
+              <?php else: ?>
+                <a class="btn-enroll d-block text-center" href="<?=ROOT?>/evaluation?course=<?=rawurlencode($row->slug)?>">Take placement assessment</a>
+              <?php endif; ?>
+              <?php foreach (($assessment_quizzes ?? []) as $assessment_quiz): ?>
+                <div class="mt-3"><?=renderQuizCtaLink($assessment_quiz)?></div>
+              <?php endforeach; ?>
             </div>
             <!-- End Pricing Card -->
 

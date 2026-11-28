@@ -41,6 +41,7 @@
         <li><a href="<?=ROOT?>/courses" class="<?=$is_courses_active ? 'active' : (active_nav('courses') ?? '')?>">Courses</a></li>
         <li><a href="<?=ROOT?>/faq" class="fw-bold <?=active_nav('faq')?? ''?>">FAQ</a></li>
         <li><a href="<?=ROOT?>/whattolearn" class="<?=active_nav('whattolearn')?? ''?>">What to Learn</a></li>
+        <li><a href="<?=ROOT?>/quiz" class="<?=active_nav('quiz')?? ''?>">Practice Quiz</a></li>
         <li class="dropdown"><a href="#" class="<?=$is_four_skills_active ? 'active' : ''?>" aria-expanded="false">4-Skills <i class="bi bi-chevron-down toggle-dropdown" aria-hidden="true"></i></a>
           <ul>
             <li><a href="<?=ROOT?>/listening" class="<?=active_nav('listening')?? ''?>">Listening</a></li>

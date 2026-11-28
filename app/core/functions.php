@@ -31,6 +31,33 @@ function csrf() {
 }
 # ---| ./CSRF() 'Cross Site Request Forgery'\. | ---
 
+function renderQuizCtaLink($quiz): string {
+  if (!is_object($quiz) || (int)($quiz->id ?? 0) <= 0) {
+    return '';
+  }
+
+  $trackLabels = [
+    'ielts_academic' => 'IELTS Academic',
+    'ielts_general' => 'IELTS General Training',
+    'headway' => 'Headway',
+    'general_english' => 'General English',
+  ];
+  $quizId = (int)$quiz->id;
+  $title = htmlspecialchars((string)($quiz->title ?? 'Take quiz'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+  $track = htmlspecialchars(
+    $trackLabels[(string)($quiz->curriculum_track ?? '')] ?? 'English practice',
+    ENT_QUOTES | ENT_SUBSTITUTE,
+    'UTF-8'
+  );
+  $optionalBadge = ($quiz->quiz_type ?? '') === 'homework'
+    ? ' <span class="badge rounded-pill text-bg-light">Optional</span>'
+    : '';
+
+  return '<a class="btn btn-primary rounded-pill" href="' . ROOT . '/quiz/' . $quizId . '">'
+    . $title . ' <span class="badge rounded-pill text-bg-light">' . $track . '</span>'
+    . $optionalBadge . '</a>';
+}
+
 # -----| Get_Badge() | -----
 function get_badge($data) {
   if ($data == 'Created') {

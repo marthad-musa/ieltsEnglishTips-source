@@ -61,6 +61,25 @@ class Course_details extends Controller {
       }
     }
 
+    $data['assessment_quizzes'] = [];
+    if (!empty($row->id)) {
+      try {
+        require_once __DIR__ . '/../services/QuizPolicyService.php';
+        $skillQuizModel = new \Model\Quiz();
+        if ($skillQuizModel->schemaReady()) {
+          $policy = new \Service\QuizPolicyService();
+          foreach ($skillQuizModel->publishedForCourse((int)$row->id) as $quiz) {
+            if ($quiz->quiz_type === 'assessment'
+              && $policy->expectedLocation((string)$quiz->quiz_type) === (string)$quiz->placement_location) {
+              $data['assessment_quizzes'][] = $quiz;
+            }
+          }
+        }
+      } catch (\Throwable $error) {
+        error_log('Course placement assessments unavailable: ' . $error->getMessage());
+      }
+    }
+
     # ...| READ ALL Courses Metas
     $coursesMetas = array_reverse($course_meta->where(['disabled'=>0,'course_id'=>$row->id ?? null], 'desc'));
     if ($coursesMetas) {

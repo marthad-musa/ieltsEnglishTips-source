@@ -119,18 +119,26 @@
                               $article_text = $article_html === null && $item_type === 'article'
                                 ? strip_tags((string)($lecture->content_html ?? ''))
                                 : '';
+                              $homework_links = $lesson_homework[(int)$lecture->id] ?? [];
+                              $homework_links_json = json_encode(
+                                $homework_links,
+                                JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
+                              );
                             ?>
                             <div class="list-group-item">
                               <button
                                 type="button"
                                 class="course-lesson-button course-lesson-select"
                                 data-title="<?=esc($lecture->title)?>"
+                                data-lesson-id="<?=(int)$lecture->id?>"
+                                data-completed="<?=in_array((int)$lecture->id, $completed_lesson_ids ?? [], true) ? '1' : '0'?>"
                                 data-type="<?=esc($item_type_label)?>"
                                 data-description="<?=esc($lecture->description ?? '')?>"
                                 data-format="<?=esc($item_type)?>"
                                 data-file="<?=esc($lesson_file)?>"
                                 data-article="<?=htmlspecialchars((string)($article_html ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>"
                                 data-article-text="<?=esc($article_text)?>"
+                                data-homework-links="<?=esc($homework_links_json === false ? '[]' : $homework_links_json)?>"
                               >
                                 <i class="bi <?=in_array($item_type, ['video', 'audio'], true) ? 'bi-play-circle' : 'bi-file-text'?>" aria-hidden="true"></i>
                                 <span>
@@ -149,6 +157,17 @@
                       <?php else: ?>
                         <p class="text-muted p-3 mb-0">No curriculum items in this section yet.</p>
                       <?php endif; ?>
+                      <?php foreach (($section_tests[(string)$section->unid] ?? []) as $section_test): ?>
+                        <div class="p-3 border-top">
+                          <?php if (!empty($section_test['url'])): ?>
+                            <?=renderQuizCtaLink((object)$section_test)?>
+                          <?php else: ?>
+                            <a class="btn btn-primary rounded-pill" href="<?=ROOT?>/exam/take/<?=esc($section_test['id'])?>">
+                              Take section test: <?=esc($section_test['title'])?>
+                            </a>
+                          <?php endif; ?>
+                        </div>
+                      <?php endforeach; ?>
                     </div>
                   </div>
                 <?php endforeach; ?>
@@ -178,10 +197,87 @@
             <div id="course-article" class="course-lesson-article" hidden></div>
             <p id="selected-lesson-type" class="small text-muted mt-2 mb-0"><?= $promo_video ? 'Course promo video' : 'Select a lesson to begin' ?></p>
             <p id="selected-lesson-description" class="small text-muted mt-2 mb-0"></p>
+            <div id="selected-lesson-homework" class="mt-3" aria-live="polite"></div>
+            <?php if (!empty($can_mark_lesson_complete) && !empty($course_progress_available)): ?>
+              <div class="mt-3">
+                <button type="button" class="btn btn-outline-primary rounded-pill"
+                  id="mark-lesson-complete" disabled>Mark lesson complete</button>
+                <p id="lesson-completion-status" class="small mt-2 mb-0" aria-live="polite"></p>
+              </div>
+            <?php endif; ?>
           </div>
         </div>
       </div>
     </div>
+
+    <?php if (!empty($course_progress_available) && is_array($course_completion)): ?>
+      <div class="card mt-4" id="course-progress"
+        data-complete="<?=!empty($course_completion['is_complete']) ? '1' : '0'?>">
+        <div class="card-body">
+          <h2 class="h5">Course progress</h2>
+          <p class="mb-2" id="course-progress-count">
+            Lessons: <?= (int)$course_completion['lessons_completed'] ?> / <?= (int)$course_completion['lessons_total'] ?> complete
+            &middot;
+            Homework: <?= (int)$course_completion['homework_completed'] ?> / <?= (int)$course_completion['homework_total'] ?> submitted
+          </p>
+          <div class="progress" role="progressbar" aria-label="Course lesson progress"
+            aria-valuemin="0" aria-valuemax="<?=max(1, (int)$course_completion['lessons_total'])?>"
+            aria-valuenow="<?=(int)$course_completion['lessons_completed']?>">
+            <div class="progress-bar" id="course-progress-bar"
+              style="width: <?=empty($course_completion['lessons_total']) ? 0 : min(100, (int)round(100 * $course_completion['lessons_completed'] / $course_completion['lessons_total']))?>%">
+            </div>
+          </div>
+          <p class="small text-muted mt-2 mb-0">
+            Complete all lessons and submit every assigned homework to unlock the course-end exam. Homework does not block lesson progress; refresh this page after submitting homework to update exam access.
+          </p>
+        </div>
+      </div>
+    <?php elseif ((!empty($skill_course_exams) || !empty($course_exams)) && empty($can_manage_course)): ?>
+      <div class="alert alert-warning mt-4" role="status">
+        Course completion tracking is unavailable. Apply the course completion migration before enabling course-end exams.
+      </div>
+    <?php endif; ?>
+
+    <?php if (!empty($course_exams) || !empty($skill_course_exams)): ?>
+      <div class="card mt-4">
+        <div class="card-body">
+          <h2 class="h5">Course-end exam</h2>
+          <p class="text-muted">Complete every lesson and assigned homework to unlock new course-end exams.</p>
+          <?php if (!empty($course_exams)): ?>
+            <?php $legacy_exams_unlocked = !empty($can_manage_course)
+              || (!empty($course_progress_available) && !empty($course_completion['is_complete'])); ?>
+            <div id="legacy-course-exams-locked" class="<?=$legacy_exams_unlocked ? 'd-none' : ''?>">
+              <div class="alert alert-info mb-3">
+                Finish all lessons and submit all assigned homework before taking the final exam.
+              </div>
+            </div>
+            <div id="legacy-course-exams-unlocked" class="<?=$legacy_exams_unlocked ? '' : 'd-none'?>">
+              <?php foreach ($course_exams as $course_exam): ?>
+                <a class="btn btn-primary rounded-pill me-2 mb-2" href="<?=ROOT?>/exam/take/<?=esc($course_exam['id'])?>">
+                  Take final exam: <?=esc($course_exam['title'])?>
+                </a>
+              <?php endforeach; ?>
+            </div>
+          <?php endif; ?>
+          <?php if (!empty($skill_course_exams)): ?>
+            <?php $skill_exams_unlocked = !empty($course_progress_available)
+              && !empty($course_completion['is_complete']); ?>
+            <div id="skill-course-exams-locked" class="<?=$skill_exams_unlocked ? 'd-none' : ''?>">
+              <div class="alert alert-info mb-3">
+                <?=!empty($course_progress_available)
+                  ? 'Finish all lessons and submit all assigned homework before taking the final exam.'
+                  : 'The course completion tracker is not ready yet; the final exam remains locked.'?>
+              </div>
+            </div>
+            <div id="skill-course-exams-unlocked" class="<?=$skill_exams_unlocked ? '' : 'd-none'?>">
+              <?php foreach ($skill_course_exams as $course_exam): ?>
+                <?=renderQuizCtaLink((object)$course_exam)?>
+              <?php endforeach; ?>
+            </div>
+          <?php endif; ?>
+        </div>
+      </div>
+    <?php endif; ?>
   </section>
 </main>
 
@@ -195,11 +291,99 @@
     const title = document.getElementById('selected-lesson-title');
     const type = document.getElementById('selected-lesson-type');
     const description = document.getElementById('selected-lesson-description');
+    const homework = document.getElementById('selected-lesson-homework');
     const videoSource = document.getElementById('course-video-source');
     const audioSource = document.getElementById('course-audio-source');
+    const completionButton = document.getElementById('mark-lesson-complete');
+    const completionStatus = document.getElementById('lesson-completion-status');
+    const progressCard = document.getElementById('course-progress');
+    let selectedLessonId = 0;
+
+    function setCompletionState(isComplete) {
+      if (!completionButton) {
+        return;
+      }
+      completionButton.disabled = !selectedLessonId || isComplete;
+      completionButton.textContent = isComplete ? 'Lesson completed' : 'Mark lesson complete';
+    }
+
+    if (completionButton) {
+      completionButton.addEventListener('click', async function() {
+        if (!selectedLessonId || completionButton.disabled) {
+          return;
+        }
+        completionButton.disabled = true;
+        completionStatus.textContent = 'Saving lesson progress...';
+        completionStatus.className = 'small text-muted mt-2';
+
+        const body = new URLSearchParams({
+          csrf_token: <?=json_encode((string)($progress_csrf_token ?? ''), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)?>,
+          course_id: <?=json_encode((int)$course->id)?>,
+          lesson_id: String(selectedLessonId)
+        });
+
+        try {
+          const response = await fetch(<?=json_encode(ROOT . '/api/course-progress/complete', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)?>, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+            body: body.toString()
+          });
+          const result = await response.json();
+          if (!response.ok || !result.success || !result.summary) {
+            throw new Error(result.message || 'Could not save lesson progress.');
+          }
+
+          const lessonButton = document.querySelector('.course-lesson-select[data-lesson-id="' + selectedLessonId + '"]');
+          if (lessonButton) {
+            lessonButton.dataset.completed = '1';
+          }
+          setCompletionState(true);
+          completionStatus.textContent = 'Lesson marked complete.';
+          completionStatus.className = 'small text-success mt-2';
+
+          const summary = result.summary;
+          if (progressCard) {
+            progressCard.dataset.complete = summary.is_complete ? '1' : '0';
+            document.getElementById('course-progress-count').textContent =
+              'Lessons: ' + summary.lessons_completed + ' / ' + summary.lessons_total + ' complete'
+              + ' · Homework: ' + summary.homework_completed + ' / ' + summary.homework_total + ' submitted';
+            const progress = progressCard.querySelector('.progress');
+            const progressBar = document.getElementById('course-progress-bar');
+            const totalLessons = Math.max(1, Number(summary.lessons_total) || 0);
+            progress.setAttribute('aria-valuemax', String(totalLessons));
+            progress.setAttribute('aria-valuenow', String(summary.lessons_completed));
+            progressBar.style.width = (summary.lessons_total
+              ? Math.min(100, Math.round(100 * summary.lessons_completed / summary.lessons_total))
+              : 0) + '%';
+          }
+          if (summary.is_complete) {
+            ['legacy', 'skill'].forEach(function(type) {
+              const lockedExams = document.getElementById(type + '-course-exams-locked');
+              const unlockedExams = document.getElementById(type + '-course-exams-unlocked');
+              if (lockedExams) {
+                lockedExams.classList.add('d-none');
+              }
+              if (unlockedExams) {
+                unlockedExams.classList.remove('d-none');
+              }
+            });
+          }
+        } catch (error) {
+          completionStatus.textContent = error.message || 'Could not save lesson progress. Try again.';
+          completionStatus.className = 'small text-danger mt-2';
+          setCompletionState(false);
+        }
+      });
+    }
 
     document.querySelectorAll('.course-lesson-select').forEach(function(button) {
       button.addEventListener('click', function() {
+        selectedLessonId = Number(button.dataset.lessonId) || 0;
+        setCompletionState(button.dataset.completed === '1');
+        if (completionStatus) {
+          completionStatus.textContent = '';
+        }
         const format = button.dataset.format;
         const fileUrl = button.dataset.file || '';
         const extension = fileUrl.split('.').pop().toLowerCase();
@@ -217,6 +401,33 @@
         title.textContent = button.dataset.title || 'Selected lesson';
         type.textContent = button.dataset.type || '';
         description.textContent = button.dataset.description || '';
+        homework.replaceChildren();
+
+        let homeworkLinks = [];
+        try {
+          homeworkLinks = JSON.parse(button.dataset.homeworkLinks || '[]');
+        } catch (error) {
+          console.error('Could not read lesson homework links.', error);
+        }
+        homeworkLinks.forEach(function(link) {
+          const anchor = document.createElement('a');
+          anchor.className = 'btn btn-primary rounded-pill me-2 mb-2';
+          anchor.href = link.url || '<?=ROOT?>/exam/take/' + encodeURIComponent(link.id);
+          anchor.textContent = 'Homework (Optional): ' + link.title;
+          if (link.curriculum_track) {
+            const badge = document.createElement('span');
+            badge.className = 'badge rounded-pill text-bg-light ms-1';
+            badge.textContent = link.curriculum_track.replace(/_/g, ' ');
+            anchor.appendChild(badge);
+          }
+          if (link.url) {
+            const optionalBadge = document.createElement('span');
+            optionalBadge.className = 'badge rounded-pill text-bg-light ms-1';
+            optionalBadge.textContent = 'Optional';
+            anchor.appendChild(optionalBadge);
+          }
+          homework.appendChild(anchor);
+        });
 
         if (format === 'video' && fileUrl) {
           videoSource.src = fileUrl;

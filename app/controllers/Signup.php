@@ -29,6 +29,14 @@ class Signup extends Controller {
   public function index() {
     # Properties  ---------------
     $data['errors'] = [];
+    $data['assessment_submissions'] = $_SESSION['evaluation_submissions'] ?? [];
+    $assessmentScores = is_array($data['assessment_submissions'])
+      ? \Model\Assessment_submission::scorePayload($data['assessment_submissions'])
+      : [];
+    $data['assessment_scores_json'] = json_encode($assessmentScores, JSON_UNESCAPED_UNICODE);
+    if ($data['assessment_scores_json'] === false) {
+      $data['assessment_scores_json'] = '{}';
+    }
     $user = new \Model\User();
     # ------------|  ./Properties
 
@@ -41,10 +49,44 @@ class Signup extends Controller {
         $_POST['image'] = "assets/img/noimage.jpg";
         $_POST['password'] = password_hash($_POST['password'], PASSWORD_DEFAULT);
 
-        $user->insert($_POST);
+        if (!empty($data['assessment_submissions'])) {
+          $assessment = new \Model\Assessment_submission();
+          if (!$assessment->ensureSchema()) {
+            $data['errors']['assessment'] = 'Your assessment could not be attached because its storage is unavailable. Please try again later.';
+            $_POST['password'] = '';
+            $_POST['retype_password'] = '';
+          } else {
+            try {
+              $user_id = 0;
+              $user->transaction(function () use ($user, $assessment, &$user_id, $data) {
+                $user->insert($_POST);
+                $user_id = (int)$user->lastInsertId();
+                if ($user_id < 1) {
+                  throw new \RuntimeException('User creation did not return an ID.');
+                }
 
-        message("Your profile was seccessfully created! Please, login.");
-        redirect('login');
+                foreach ($data['assessment_submissions'] as $submission) {
+                  if (is_array($submission) && !empty($submission['skill']) && !empty($submission['answers'])) {
+                    $assessment->attachToUser($user_id, $submission);
+                  }
+                }
+              });
+
+              unset($_SESSION['evaluation_submissions'], $_SESSION['evaluation_course_slug']);
+              message("Your profile was successfully created. Your assessment is pending teacher review. Please, log in.");
+              redirect('login');
+            } catch (\Throwable $error) {
+              error_log('Signup with assessment failed: ' . $error->getMessage());
+              $data['errors']['assessment'] = 'Your account and assessment could not be saved. Please try again.';
+              $_POST['password'] = '';
+              $_POST['retype_password'] = '';
+            }
+          }
+        } else {
+          $user->insert($_POST);
+          message("Your profile was successfully created! Please, login.");
+          redirect('login');
+        }
       }
       # ---| ./IF(VALIDATE)
     }
@@ -55,7 +97,7 @@ class Signup extends Controller {
      */
     // show($_POST);
 
-    $data['errors'] = $user->errors;
+    $data['errors'] = array_merge($user->errors, $data['errors']);
     $data['title'] = "Signup";
 
     $this->view('auth/signup',$data);

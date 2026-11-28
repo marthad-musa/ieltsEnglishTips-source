@@ -44,6 +44,25 @@ class Home extends Controller {
     $rows = $course->where(['approved'=>1,'published'=>1], 'desc', 10);
     $data['rows'] = array_reverse($rows);
 
+    $quiz_setting = new \Model\Exam_quiz_setting();
+    $data['public_quizzes'] = [];
+    $data['skill_public_quizzes'] = [];
+    try {
+      if ($quiz_setting->schemaReady()) {
+        $data['public_quizzes'] = $quiz_setting->publishedByLocation('random', 'home');
+      }
+    } catch (\Throwable $error) {
+      error_log('Home pop quizzes unavailable: ' . $error->getMessage());
+    }
+    try {
+      $skillQuizModel = new \Model\Quiz();
+      if ($skillQuizModel->schemaReady()) {
+        $data['skill_public_quizzes'] = $skillQuizModel->publishedPublicQuizzes();
+      }
+    } catch (\Throwable $error) {
+      error_log('Home skill quizzes unavailable: ' . $error->getMessage());
+    }
+
     # -----| Load Slider Images | -----
     $slider = new Slider();
     $slider->order = 'asc';

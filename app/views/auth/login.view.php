@@ -36,9 +36,15 @@
                 <?php if(!empty($errors['email'])):?>
                   <div class="alert alert-danger text-center fontClarity"><?=$errors['email']?>!</div>
                 <?php endif;?>
+                <?php if(!empty($errors['assessment'])):?>
+                  <div class="alert alert-danger text-center" role="alert"><?=esc($errors['assessment'])?></div>
+                <?php endif;?>
                 <!-- -| ./CHECK MESSAGE\. |- -->
 
                 <form method="post" class="row g-3 needs-validation" novalidate>
+                  <?php if (!empty($assessment_scores_json) && $assessment_scores_json !== '{}'): ?>
+                    <input type="hidden" name="assessment_scores" value="<?=esc($assessment_scores_json)?>">
+                  <?php endif; ?>
 
                   <!-- ---- E-mail ---- -->
                   <div class="col-12">

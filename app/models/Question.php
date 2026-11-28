@@ -133,7 +133,7 @@ class Question extends Model {
     return is_array($rows) ? $rows : [];
   }
 
-  public function render_question_html($row): string {
+  public function render_question_html($row, bool $include_answer = true): string {
     $payload = $this->decode_question_data($row);
     $question_type = $this->normalize_question_type($payload['question_type'] ?? ($row->question_type ?? 'multiple_choice'));
     $html = '<div class="question-render">';
@@ -149,9 +149,12 @@ class Question extends Model {
       }
       $html .= '<div class="mb-3"><strong>Listening audio</strong></div>';
       if ($audioPath !== '') {
-        $html .= '<audio controls preload="metadata" style="width:100%"><source src="/' . ltrim($audioPath, '/') . '" type="audio/mpeg"></audio>';
+        $audioUrl = rtrim(ROOT, '/') . '/' . ltrim($audioPath, '/');
+        $html .= '<audio controls preload="metadata" style="width:100%"><source src="' . htmlspecialchars($audioUrl, ENT_QUOTES, 'UTF-8') . '" type="audio/mpeg"></audio>';
       }
-      $html .= '<div class="mt-2"><strong>Model answer</strong><div class="border rounded p-2">' . htmlspecialchars($payload['answer_text'] ?? '', ENT_QUOTES, 'UTF-8') . '</div></div>';
+      if ($include_answer) {
+        $html .= '<div class="mt-2"><strong>Model answer</strong><div class="border rounded p-2">' . htmlspecialchars($payload['answer_text'] ?? '', ENT_QUOTES, 'UTF-8') . '</div></div>';
+      }
     } elseif ($question_type === 'map_picture' || $question_type === 'diagram') {
       $mediaAssets = $this->get_question_assets($row->id);
       $imagePath = '';
@@ -162,9 +165,12 @@ class Question extends Model {
         }
       }
       if ($imagePath !== '') {
-        $html .= '<div class="mb-3"><img src="/' . ltrim($imagePath, '/') . '" class="img-fluid border rounded" alt="Question image"></div>';
+        $imageUrl = rtrim(ROOT, '/') . '/' . ltrim($imagePath, '/');
+        $html .= '<div class="mb-3"><img src="' . htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8') . '" class="img-fluid border rounded" alt="Question image"></div>';
       }
-      $html .= '<div class="mt-2"><strong>Answer key</strong><div class="border rounded p-2">' . htmlspecialchars($payload['answer_text'] ?? '', ENT_QUOTES, 'UTF-8') . '</div></div>';
+      if ($include_answer) {
+        $html .= '<div class="mt-2"><strong>Answer key</strong><div class="border rounded p-2">' . htmlspecialchars($payload['answer_text'] ?? '', ENT_QUOTES, 'UTF-8') . '</div></div>';
+      }
     } elseif ($question_type === 'writing_prompt' || $question_type === 'speaking_prompt') {
       $html .= '<div class="mb-2"><strong>Prompt</strong><div class="border rounded p-2">' . nl2br(htmlspecialchars($payload['task_prompt'] ?? '', ENT_QUOTES, 'UTF-8')) . '</div></div>';
       $html .= '<div class="mb-2"><strong>Rubric</strong><div class="border rounded p-2">' . nl2br(htmlspecialchars($payload['rubric_text'] ?? '', ENT_QUOTES, 'UTF-8')) . '</div></div>';
@@ -185,7 +191,9 @@ class Question extends Model {
         }
       }
       $html .= implode('', $options);
-      $html .= '<div class="mt-2"><strong>Correct answer</strong><div class="border rounded p-2">' . htmlspecialchars($payload['answer_text'] ?? ($row->answer_option ?? ''), ENT_QUOTES, 'UTF-8') . '</div></div>';
+      if ($include_answer) {
+        $html .= '<div class="mt-2"><strong>Correct answer</strong><div class="border rounded p-2">' . htmlspecialchars($payload['answer_text'] ?? ($row->answer_option ?? ''), ENT_QUOTES, 'UTF-8') . '</div></div>';
+      }
     }
 
     $html .= '</div>';

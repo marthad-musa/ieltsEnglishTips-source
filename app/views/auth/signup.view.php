@@ -28,7 +28,20 @@
                   <p class="text-center small">Enter your personal details to create account</p>
                 </div>
 
+                <?php if (!empty($assessment_submissions)): ?>
+                  <div class="alert alert-info" role="status">
+                    Your <?=esc(implode(' and ', array_map('ucfirst', array_keys($assessment_submissions))))?> assessment answers and available scores will be attached to your account for review. Your placement level will be assigned after review.
+                    <a class="alert-link d-block mt-2" href="<?=ROOT?>/evaluation">Add another skill test</a>
+                  </div>
+                <?php endif; ?>
+                <?php if (!empty($errors['assessment'])): ?>
+                  <div class="alert alert-danger" role="alert"><?=esc($errors['assessment'])?></div>
+                <?php endif; ?>
+
                 <form method="post" class="row g-3 needs-validation" autocomplete="off" novalidate>
+                  <?php if (!empty($assessment_submissions)): ?>
+                    <input type="hidden" name="assessment_scores" value="<?=esc($assessment_scores_json ?? '{}')?>">
+                  <?php endif; ?>
                   <!-- ---- FIRST NAME ---- -->
                   <div class="col-6">
                     <label for="firstname" class="form-label">First Name</label>

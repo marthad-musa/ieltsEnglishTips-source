@@ -492,6 +492,7 @@ class Admin extends Controller {
     $exam = new \Model\Exam();
     $course = new \Model\Course();
     $user = new \Model\User();
+    $quiz_setting = new \Model\Exam_quiz_setting();
     # ---| ./MODELS\. | ---
 
     # -----| AJAX Handlers |-----
@@ -709,6 +710,30 @@ class Admin extends Controller {
         }
 
         $exam = new \Model\Exam();
+        $publish_row = $exam->first(['id' => $exam_id, 'disabled' => 0]);
+        if (!$publish_row) {
+          echo json_encode(['success' => false, 'message' => 'This exam is unavailable.']);
+          exit;
+        }
+        if ($quiz_setting->schemaReady()) {
+          $publish_setting = $quiz_setting->getForExam($exam_id);
+          if (($publish_setting->quiz_type ?? null) === 'assessment') {
+            $skill = \Model\Quiz_type::normalizeAssessmentSkill($publish_setting->assessment_skill ?? null);
+            $duration = filter_var($publish_row->exam_duration ?? null, FILTER_VALIDATE_INT);
+            $questions = (new \Model\Question())->where(['exam_id' => $exam_id]);
+            if ($skill === null || $duration === false || $duration < 1 || $duration > 15
+              || !is_array($questions) || empty($questions)) {
+              echo json_encode(['success' => false, 'message' => 'Assessment tests need a valid skill, a 1–15 minute duration, and at least one question before publishing.']);
+              exit;
+            }
+            $exam->query(
+              "UPDATE exam SET approved = 1, published = 1, exam_datetime = NULL WHERE id = :id AND disabled = 0",
+              ['id' => $exam_id]
+            );
+            echo json_encode(['success' => true, 'message' => 'Assessment published and available 24/7.']);
+            exit;
+          }
+        }
         $exam->query(
           "UPDATE exam SET approved = 1, published = 1 WHERE id = :id AND disabled = 0",
           ['id' => $exam_id]
@@ -773,6 +798,18 @@ class Admin extends Controller {
 
     $uid = $uid ?? $user->first(['id'=>$user_id]);
     $data['uid'] = $uid;
+    $data['quiz_schema_ready'] = $quiz_setting->schemaReady();
+    $data['quiz_types'] = \Model\Quiz_type::definitions();
+    $data['assessment_skills'] = \Model\Quiz_type::assessmentSkills();
+    $data['placement_options'] = $data['quiz_schema_ready']
+      ? $quiz_setting->placementOptions()
+      : [];
+    $data['quiz_settings'] = [
+      'quiz_type' => 'exam',
+      'location_context' => 'course_end',
+      'location_ref' => '',
+      'assessment_skill' => '',
+    ];
 
     $data['action'] = $action = strtolower($action);
     $data['title'] = "Exam";
@@ -782,22 +819,85 @@ class Admin extends Controller {
       $data['courses'] = $course->findAll();
 
       if ($_SERVER['REQUEST_METHOD'] == "POST") {
-        # ...| TRUE Block
-        if ($exam->validate($_POST)) {
-          # ...| TRUE Block
-          $_POST['exam_created_on'] = date("Y-m-d H:i:s");
-          $_POST['user_id'] = $user_id;
-          $_POST['created_by'] = $user_id;
-          $_POST['exam_status'] = "Created";
+        if (!$data['quiz_schema_ready']) {
+          $data['errors']['quiz_type'] = 'Quiz settings are unavailable. Apply the quiz settings migration before creating a quiz.';
+        } elseif (!$exam->validate($_POST)) {
+          $data['errors'] = $exam->errors;
+        } else {
+          $quiz_type = \Model\Quiz_type::normalize($_POST['quiz_type'] ?? 'exam');
+          $assessment_skill = $quiz_type === 'assessment'
+            ? \Model\Quiz_type::normalizeAssessmentSkill($_POST['assessment_skill'] ?? null)
+            : null;
+          $location_ref = isset($_POST['location_ref']) && is_scalar($_POST['location_ref'])
+            ? trim((string)$_POST['location_ref'])
+            : '';
+          $duration_minutes = filter_var($_POST['exam_duration'] ?? null, FILTER_VALIDATE_INT);
+          $assignment = $quiz_type !== null
+            ? \Model\Quiz_type::assignment($quiz_type)
+            : null;
 
-          $exam->insert($_POST);
+          if ($quiz_type === 'assessment'
+            && ($assessment_skill === null || $duration_minutes === false || $duration_minutes < 1 || $duration_minutes > 15)) {
+            $data['errors']['assessment_skill'] = 'Choose a skill and set its time limit between 1 and 15 minutes.';
+            $data['quiz_settings'] = [
+              'quiz_type' => 'assessment',
+              'location_context' => 'pre_enrollment',
+              'location_ref' => '',
+              'assessment_skill' => $assessment_skill ?? '',
+            ];
+          } elseif ($assignment === null
+            || !$quiz_setting->validateAssignment(
+              (int)($_POST['course_id'] ?? 0),
+              $quiz_type,
+              $location_ref === '' ? null : $location_ref
+            )) {
+            $data['errors']['location_ref'] = 'Select a valid location for this quiz type and course.';
+            $data['quiz_settings'] = [
+              'quiz_type' => $quiz_type ?? 'exam',
+              'location_context' => $assignment['location_context'] ?? 'course_end',
+              'location_ref' => $location_ref,
+              'assessment_skill' => $assessment_skill ?? '',
+            ];
+          } else {
+            $exam_data = $_POST;
+            if ($quiz_type === 'assessment') {
+              $exam_data['exam_datetime'] = null;
+              $exam_data['exam_duration'] = (string)$duration_minutes;
+            }
+            $exam_data['exam_created_on'] = date("Y-m-d H:i:s");
+            $exam_data['user_id'] = $user_id;
+            $exam_data['created_by'] = $user_id;
+            $exam_data['exam_status'] = "Created";
 
-          message("Exam created! Please, complete EXAM information.");
-          redirect('admin/exams');
+            try {
+              $exam->transaction(function () use ($exam, $quiz_setting, $exam_data, $assignment, $location_ref, $assessment_skill) {
+                $exam->insert($exam_data);
+                $exam_id = (int)$exam->lastInsertId();
+                if ($exam_id <= 0) {
+                  throw new \RuntimeException('Exam creation did not return an ID.');
+                }
+                $quiz_setting->save(
+                  $exam_id,
+                  $assignment['quiz_type'],
+                  $assignment['location_context'],
+                  $location_ref === '' ? null : $location_ref,
+                  $assessment_skill
+                );
+              });
+              message("Quiz created with its type and location. Complete the quiz questions next.");
+              redirect('admin/exams');
+            } catch (\Throwable $error) {
+              error_log('Quiz creation failed: ' . $error->getMessage());
+              $data['errors']['quiz_type'] = 'The quiz could not be saved. Please try again.';
+            }
+            $data['quiz_settings'] = [
+              'quiz_type' => $quiz_type,
+              'location_context' => $assignment['location_context'],
+              'location_ref' => $location_ref,
+              'assessment_skill' => $assessment_skill ?? '',
+            ];
+          }
         }
-        # ---| ./IF(VALIDATE)
-
-        $data['errors'] = $exam->errors;
       }
       # ---| ./IF(POST)
 
@@ -810,10 +910,19 @@ class Admin extends Controller {
 
       if ($_SERVER['REQUEST_METHOD'] == "POST" && $row) {
         # ...| TRUE Block
-        $query = "delete from exam where id = :id limit 1";
-        $exam->query($query,['id'=>$row->id]);
-        message("Exam deleted successfully!");
-        redirect('admin/exams');
+        try {
+          $exam->transaction(function () use ($exam, $quiz_setting, $row, $data) {
+            if ($data['quiz_schema_ready']) {
+              $quiz_setting->deleteForExam((int)$row->id);
+            }
+            $exam->query("delete from exam where id = :id limit 1", ['id' => $row->id]);
+          });
+          message("Exam deleted successfully!");
+          redirect('admin/exams');
+        } catch (\Throwable $error) {
+          error_log('Quiz deletion failed: ' . $error->getMessage());
+          $data['errors']['quiz_type'] = 'The quiz could not be deleted. Please try again.';
+        }
       } # ---| ./IF(POST)
       # ---| ./Action=>DELETE\. |---
     } elseif ($action == 'edit') {
@@ -821,18 +930,80 @@ class Admin extends Controller {
       // $row = $exam->first(['user_id'=>$user_id,'id'=>$id]);
       $query = "select * from exam where user_id = :user_id && id = :id";
       $row = $exam->query($query,['user_id'=>$user_id,'id'=>$id]);
-      $data['row'] = $row = $row[0];
+      $data['row'] = $row = !empty($row) ? $row[0] : null;
       # ---| ./Get Exam Information\. | ---
+      if (!$row) {
+        message('Exam not found.');
+        redirect('admin/exams');
+      }
       
       $id = $row->id;
       $data['courses'] = $course->findAll();
+      $setting = $data['quiz_schema_ready'] ? $quiz_setting->getForExam((int)$id) : null;
+      $data['quiz_settings'] = [
+        'quiz_type' => \Model\Quiz_type::normalize($setting->quiz_type ?? null) ?? 'exam',
+        'location_context' => $setting->location_context ?? 'course_end',
+        'location_ref' => $setting->location_ref ?? (string)$row->course_id,
+        'assessment_skill' => \Model\Quiz_type::normalizeAssessmentSkill($setting->assessment_skill ?? null) ?? '',
+      ];
 
       if ($_SERVER['REQUEST_METHOD'] == "POST" && $row) {
-        # ...| SAVE Block 
-        $exam->update($id,$_POST);
-        
-        message("Exam was saved successfully!");
-        redirect('admin/exams');
+        $quiz_type = \Model\Quiz_type::normalize($_POST['quiz_type'] ?? 'exam');
+        $assessment_skill = $quiz_type === 'assessment'
+          ? \Model\Quiz_type::normalizeAssessmentSkill($_POST['assessment_skill'] ?? null)
+          : null;
+        $location_ref = isset($_POST['location_ref']) && is_scalar($_POST['location_ref'])
+          ? trim((string)$_POST['location_ref'])
+          : '';
+        $duration_minutes = filter_var($_POST['exam_duration'] ?? null, FILTER_VALIDATE_INT);
+        $assignment = $quiz_type !== null
+          ? \Model\Quiz_type::assignment($quiz_type)
+          : null;
+
+        if (!$data['quiz_schema_ready']) {
+          $data['errors']['quiz_type'] = 'Quiz settings are unavailable. Apply the quiz settings migration before saving.';
+        } elseif (!$exam->validate($_POST)) {
+          $data['errors'] = $exam->errors;
+        } elseif ($quiz_type === 'assessment'
+          && ($assessment_skill === null || $duration_minutes === false || $duration_minutes < 1 || $duration_minutes > 15)) {
+          $data['errors']['assessment_skill'] = 'Choose a skill and set its time limit between 1 and 15 minutes.';
+        } elseif ($assignment === null
+          || !$quiz_setting->validateAssignment(
+            (int)($_POST['course_id'] ?? 0),
+            $quiz_type,
+            $location_ref === '' ? null : $location_ref
+          )) {
+          $data['errors']['location_ref'] = 'Select a valid location for this quiz type and course.';
+        } else {
+          try {
+            $exam_update = $_POST;
+            if ($quiz_type === 'assessment') {
+              $exam_update['exam_datetime'] = null;
+              $exam_update['exam_duration'] = (string)$duration_minutes;
+            }
+            $exam->transaction(function () use ($exam, $quiz_setting, $id, $assignment, $location_ref, $assessment_skill, $exam_update) {
+              $exam->update((int)$id, $exam_update);
+              $quiz_setting->save(
+                (int)$id,
+                $assignment['quiz_type'],
+                $assignment['location_context'],
+                $location_ref === '' ? null : $location_ref,
+                $assessment_skill
+              );
+            });
+            message("Quiz type and location saved successfully.");
+            redirect('admin/exams');
+          } catch (\Throwable $error) {
+            error_log('Quiz update failed: ' . $error->getMessage());
+            $data['errors']['quiz_type'] = 'The quiz could not be saved. Please try again.';
+          }
+        }
+        $data['quiz_settings'] = [
+          'quiz_type' => $quiz_type ?? 'exam',
+          'location_context' => $assignment['location_context'] ?? 'course_end',
+          'location_ref' => $location_ref,
+          'assessment_skill' => $assessment_skill ?? '',
+        ];
         # ------------|  ./UPDATE()
   
         # Exam Questions  ---------------
@@ -862,18 +1033,80 @@ class Admin extends Controller {
       // $row = $exam->first(['user_id'=>$user_id,'id'=>$id]);
       $query = "select * from exam where user_id = :user_id && id = :id";
       $row = $exam->query($query,['user_id'=>$user_id,'id'=>$id]);
-      $data['row'] = $row = $row[0];
+      $data['row'] = $row = !empty($row) ? $row[0] : null;
       # ---| ./Get Exam Information\. | ---
+      if (!$row) {
+        message('Exam not found.');
+        redirect('admin/exams');
+      }
       
       $id = $row->id;
       $data['courses'] = $course->findAll();
+      $setting = $data['quiz_schema_ready'] ? $quiz_setting->getForExam((int)$id) : null;
+      $data['quiz_settings'] = [
+        'quiz_type' => \Model\Quiz_type::normalize($setting->quiz_type ?? null) ?? 'exam',
+        'location_context' => $setting->location_context ?? 'course_end',
+        'location_ref' => $setting->location_ref ?? (string)$row->course_id,
+        'assessment_skill' => \Model\Quiz_type::normalizeAssessmentSkill($setting->assessment_skill ?? null) ?? '',
+      ];
 
       if ($_SERVER['REQUEST_METHOD'] == "POST" && $row) {
-        # ...| SAVE Block 
-        $exam->update($id,$_POST);
-        
-        message("Exam was saved successfully!");
-        redirect('admin/exams');
+        $quiz_type = \Model\Quiz_type::normalize($_POST['quiz_type'] ?? 'exam');
+        $assessment_skill = $quiz_type === 'assessment'
+          ? \Model\Quiz_type::normalizeAssessmentSkill($_POST['assessment_skill'] ?? null)
+          : null;
+        $location_ref = isset($_POST['location_ref']) && is_scalar($_POST['location_ref'])
+          ? trim((string)$_POST['location_ref'])
+          : '';
+        $duration_minutes = filter_var($_POST['exam_duration'] ?? null, FILTER_VALIDATE_INT);
+        $assignment = $quiz_type !== null
+          ? \Model\Quiz_type::assignment($quiz_type)
+          : null;
+
+        if (!$data['quiz_schema_ready']) {
+          $data['errors']['quiz_type'] = 'Quiz settings are unavailable. Apply the quiz settings migration before saving.';
+        } elseif (!$exam->validate($_POST)) {
+          $data['errors'] = $exam->errors;
+        } elseif ($quiz_type === 'assessment'
+          && ($assessment_skill === null || $duration_minutes === false || $duration_minutes < 1 || $duration_minutes > 15)) {
+          $data['errors']['assessment_skill'] = 'Choose a skill and set its time limit between 1 and 15 minutes.';
+        } elseif ($assignment === null
+          || !$quiz_setting->validateAssignment(
+            (int)($_POST['course_id'] ?? 0),
+            $quiz_type,
+            $location_ref === '' ? null : $location_ref
+          )) {
+          $data['errors']['location_ref'] = 'Select a valid location for this quiz type and course.';
+        } else {
+          try {
+            $exam_update = $_POST;
+            if ($quiz_type === 'assessment') {
+              $exam_update['exam_datetime'] = null;
+              $exam_update['exam_duration'] = (string)$duration_minutes;
+            }
+            $exam->transaction(function () use ($exam, $quiz_setting, $id, $assignment, $location_ref, $assessment_skill, $exam_update) {
+              $exam->update((int)$id, $exam_update);
+              $quiz_setting->save(
+                (int)$id,
+                $assignment['quiz_type'],
+                $assignment['location_context'],
+                $location_ref === '' ? null : $location_ref,
+                $assessment_skill
+              );
+            });
+            message("Quiz type and location saved successfully.");
+            redirect('admin/exams');
+          } catch (\Throwable $error) {
+            error_log('Quiz update failed: ' . $error->getMessage());
+            $data['errors']['quiz_type'] = 'The quiz could not be saved. Please try again.';
+          }
+        }
+        $data['quiz_settings'] = [
+          'quiz_type' => $quiz_type ?? 'exam',
+          'location_context' => $assignment['location_context'] ?? 'course_end',
+          'location_ref' => $location_ref,
+          'assessment_skill' => $assessment_skill ?? '',
+        ];
         # ------------|  ./UPDATE()
   
         # Exam Questions  ---------------
@@ -903,14 +1136,26 @@ class Admin extends Controller {
       $role_id = $uid->role_id ?? 1;
       
       # Load teacher's exams
-      $query = "select id, exam_title, exam_datetime, exam_duration, exam_status, approved, published, exam_created_on from exam where (created_by = :created_by or user_id = :user_id) and disabled = 0 order by exam_created_on desc";
+      $query = "select id, exam_title, exam_datetime, exam_duration, exam_status, approved, published, exam_created_on, course_id from exam where (created_by = :created_by or user_id = :user_id) and disabled = 0 order by exam_created_on desc";
       $teacher_exams = $exam->query($query, ['created_by' => $user_id, 'user_id' => $user_id]);
+      $teacher_exams = $data['quiz_schema_ready']
+        ? $quiz_setting->attachToExams($teacher_exams)
+        : (is_array($teacher_exams) ? $teacher_exams : []);
       $data['role_id'] = $role_id;
       $data['teacher_exams'] = $teacher_exams;
 
       # Load published exams for all users
       $published_query = "select id, exam_title, exam_datetime, exam_duration, course_id, created_by from exam where approved = 1 and published = 1 and disabled = 0 order by exam_datetime asc";
       $published_exams = $exam->query($published_query);
+      $published_exams = $data['quiz_schema_ready']
+        ? $quiz_setting->attachToExams($published_exams)
+        : (is_array($published_exams) ? $published_exams : []);
+      $published_exams = array_values(array_filter(
+        $published_exams,
+        function ($published_exam) {
+          return !in_array($published_exam->quiz_type ?? 'exam', ['assessment', 'quiz'], true);
+        }
+      ));
       $data['published_exams'] = $published_exams;
 
       # Load student's enrolled exams
@@ -951,6 +1196,9 @@ class Admin extends Controller {
       if ($role_id == 3) {
         $pending_query = "select id, exam_title, created_by, exam_created_on from exam where approved = 0 and published = 0 and disabled = 0 order by exam_created_on desc";
         $pending_exams = $exam->query($pending_query);
+        $pending_exams = $data['quiz_schema_ready']
+          ? $quiz_setting->attachToExams($pending_exams)
+          : (is_array($pending_exams) ? $pending_exams : []);
         $data['pending_exams'] = $pending_exams;
       }
 
@@ -2729,6 +2977,102 @@ class Admin extends Controller {
 
     $data['course_sections'] = array_reverse($data['course_sections']);
 
+    $data['lesson_homework'] = [];
+    $data['section_tests'] = [];
+    $data['course_exams'] = [];
+    $data['skill_course_exams'] = [];
+    $data['assessment_quizzes'] = [];
+    $data['course_progress_available'] = false;
+    $data['course_completion'] = null;
+    $data['completed_lesson_ids'] = [];
+    $data['can_manage_course'] = $is_course_owner || $is_admin;
+    $data['can_mark_lesson_complete'] = (bool)$is_enrolled && !$is_course_owner && !$is_admin;
+    $data['progress_csrf_token'] = null;
+    $quiz_setting = new \Model\Exam_quiz_setting();
+    try {
+      if ($quiz_setting->schemaReady()) {
+        $course_quizzes = $quiz_setting->publishedForCourse((int)$data['course']->id);
+        foreach ($course_quizzes as $course_quiz) {
+          $quiz_type = \Model\Quiz_type::normalize($course_quiz->quiz_type ?? null);
+          if ($quiz_type === null) {
+            continue;
+          }
+
+          $location_ref = (string)($course_quiz->location_ref ?? '');
+          if (!$quiz_setting->validateAssignment((int)$data['course']->id, $quiz_type, $location_ref === '' ? null : $location_ref)) {
+            continue;
+          }
+
+          $quiz_link = [
+            'id' => (int)$course_quiz->id,
+            'title' => (string)($course_quiz->exam_title ?? 'Quiz'),
+          ];
+          if ($quiz_type === 'homework' && ($course_quiz->location_context ?? '') === 'lesson_end') {
+            $data['lesson_homework'][(int)$location_ref][] = $quiz_link;
+          } elseif ($quiz_type === 'test' && ($course_quiz->location_context ?? '') === 'section_end') {
+            $data['section_tests'][$location_ref][] = $quiz_link;
+          } elseif ($quiz_type === 'exam'
+            && ($course_quiz->location_context ?? '') === 'course_end'
+            && (int)$location_ref === (int)$data['course']->id) {
+            $data['course_exams'][] = $quiz_link;
+          }
+        }
+      }
+    } catch (\Throwable $error) {
+      error_log('Course quiz links unavailable: ' . $error->getMessage());
+    }
+
+    try {
+      require_once __DIR__ . '/../services/QuizPolicyService.php';
+      $skillQuizModel = new \Model\Quiz();
+      if ($skillQuizModel->schemaReady()) {
+        $policy = new \Service\QuizPolicyService();
+        foreach ($skillQuizModel->publishedForCourse((int)$data['course']->id) as $skillQuiz) {
+          if ($policy->expectedLocation((string)$skillQuiz->quiz_type) !== (string)$skillQuiz->placement_location) {
+            continue;
+          }
+          $quizLink = [
+            'id' => (int)$skillQuiz->id,
+            'title' => (string)$skillQuiz->title,
+            'curriculum_track' => (string)$skillQuiz->curriculum_track,
+            'quiz_type' => (string)$skillQuiz->quiz_type,
+            'url' => ROOT . '/quiz/' . (int)$skillQuiz->id,
+          ];
+          if ($skillQuiz->quiz_type === 'assessment' && $skillQuiz->placement_location === 'pre_enrollment') {
+            $data['assessment_quizzes'][] = $quizLink;
+          } elseif ($skillQuiz->quiz_type === 'homework' && $skillQuiz->lesson_id !== null) {
+            $data['lesson_homework'][(int)$skillQuiz->lesson_id][] = $quizLink;
+          } elseif ($skillQuiz->quiz_type === 'test' && $skillQuiz->chapter_id !== null) {
+            $data['section_tests'][(string)$skillQuiz->chapter_id][] = $quizLink;
+          } elseif ($skillQuiz->quiz_type === 'exam' && (int)$skillQuiz->course_id === (int)$data['course']->id) {
+            $data['skill_course_exams'][] = $quizLink;
+          }
+        }
+      }
+    } catch (\Throwable $error) {
+      error_log('Skill quiz links unavailable: ' . $error->getMessage());
+    }
+
+    try {
+      require_once __DIR__ . '/../services/CourseProgressService.php';
+      require_once __DIR__ . '/../services/QuizPolicyService.php';
+      $progress = new \Service\CourseProgressService();
+      if ($progress->schemaReady()) {
+        $data['course_completion'] = $progress->summary(
+          (int)$data['course']->id,
+          (int)$user_id
+        );
+        $data['completed_lesson_ids'] = $progress->completedLessonIds(
+          (int)$data['course']->id,
+          (int)$user_id
+        );
+        $data['progress_csrf_token'] = (new \Service\QuizPolicyService())->csrfToken();
+        $data['course_progress_available'] = true;
+      }
+    } catch (\Throwable $error) {
+      error_log('Course completion status unavailable: ' . $error->getMessage());
+    }
+
     $this->view('admin/course-details', $data);
   }
   # ---| ./Course_Details()\. | ---
@@ -2804,6 +3148,187 @@ class Admin extends Controller {
   }
   # ---| ./Lectures()\. | ---
 
+  public function quiz_builder($action = null, $id = null) {
+    if (!Auth::logged_in()) {
+      message('Please, log in!');
+      redirect('login');
+    }
+
+    try {
+      $currentUser = (new \Model\User())->first(['id' => Auth::getId()]);
+    } catch (\Throwable $error) {
+      error_log('Quiz builder authorization lookup failed: ' . $error->getMessage());
+      http_response_code(503);
+      echo 'Quiz administration is temporarily unavailable.';
+      return;
+    }
+    if ((int)($currentUser->role_id ?? 0) !== 3) {
+      http_response_code(403);
+      echo 'You are not authorized to manage quizzes.';
+      return;
+    }
+
+    require_once __DIR__ . '/../services/QuizPolicyService.php';
+    require_once __DIR__ . '/../services/QuizBuilderService.php';
+    require_once __DIR__ . '/../services/ExamGradingService.php';
+
+    $policy = new \Service\QuizPolicyService();
+    $builder = new \Service\QuizBuilderService();
+    $quizModel = new \Model\Quiz();
+    $data = [
+      'title' => 'Quiz Builder',
+      'uid' => $currentUser,
+      'schema_ready' => false,
+      'quizzes' => [],
+      'courses' => [],
+      'edit_quiz' => null,
+      'definition_json' => json_encode(['sections' => []], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE),
+      'form_values' => [],
+      'errors' => [],
+      'review_queue' => [],
+      'csrf_token' => $policy->csrfToken(),
+      'quiz_types' => \Model\Quiz_type::definitions(),
+      'tracks' => [
+        'ielts_academic' => 'IELTS Academic',
+        'ielts_general' => 'IELTS General Training',
+        'headway' => 'Headway',
+        'general_english' => 'General English',
+      ],
+      'locations' => [
+        'assessment' => 'Before enrolling in a course',
+        'homework' => 'At the end of a lesson (optional)',
+        'test' => 'At the end of a chapter / section',
+        'quiz' => 'Public random placement',
+        'exam' => 'At the end of a course',
+      ],
+    ];
+
+    try {
+      $data['schema_ready'] = $quizModel->schemaReady();
+      if (!$data['schema_ready']) {
+        $data['errors'][] = 'Apply database/migrations/20261122_create_skill_quizzes.sql before using this editor.';
+        $this->view('admin/quiz-builder', $data);
+        return;
+      }
+
+      if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (!$policy->validCsrf($_POST['csrf_token'] ?? '')) {
+          $data['errors'][] = 'Your form expired. Refresh the page and try again.';
+        } elseif ($action === 'save') {
+          $definitionText = $_POST['quiz_definition'] ?? '';
+          if (!is_string($definitionText)) {
+            throw new \InvalidArgumentException('Quiz definition must be valid JSON text.');
+          }
+          try {
+            $definition = json_decode($definitionText, true, 512, JSON_THROW_ON_ERROR);
+          } catch (\JsonException $error) {
+            throw new \InvalidArgumentException('Quiz definition is not valid JSON.');
+          }
+          if (!is_array($definition)) {
+            throw new \InvalidArgumentException('Quiz definition must contain a sections array.');
+          }
+          $editId = filter_var($_POST['quiz_id'] ?? null, FILTER_VALIDATE_INT);
+          if ($editId === false || $editId <= 0) {
+            $editId = null;
+          }
+          $savedId = $builder->save(
+            $editId,
+            $_POST,
+            $definition,
+            $_FILES['audio_materials'] ?? []
+          );
+          message('Quiz saved successfully.');
+          redirect('admin/quiz-builder/edit/' . $savedId);
+        } elseif ($action === 'delete') {
+          $deleteId = filter_var($_POST['quiz_id'] ?? null, FILTER_VALIDATE_INT);
+          if ($deleteId === false || $deleteId <= 0) {
+            throw new \InvalidArgumentException('Choose a valid quiz to delete.');
+          }
+          $builder->delete($deleteId);
+          message('Quiz deleted successfully.');
+          redirect('admin/quiz-builder');
+        } elseif ($action === 'grade') {
+          $attemptId = filter_var($_POST['attempt_id'] ?? null, FILTER_VALIDATE_INT);
+          $questionId = filter_var($_POST['question_id'] ?? null, FILTER_VALIDATE_INT);
+          if ($attemptId === false || $attemptId <= 0 || $questionId === false || $questionId <= 0) {
+            throw new \InvalidArgumentException('Choose a valid submitted answer to grade.');
+          }
+          $rubric = is_array($_POST['rubric_scores'] ?? null) ? $_POST['rubric_scores'] : [];
+          $feedback = is_string($_POST['evaluator_feedback'] ?? null) ? $_POST['evaluator_feedback'] : '';
+          (new \Service\ExamGradingService())->gradeSubjectiveAnswer(
+            $attemptId,
+            $questionId,
+            $rubric,
+            $feedback
+          );
+          message('Evaluator scores saved.');
+          redirect('admin/quiz-builder');
+        }
+
+        $data['form_values'] = $_POST;
+        $data['definition_json'] = is_string($_POST['quiz_definition'] ?? null)
+          ? $_POST['quiz_definition']
+          : $data['definition_json'];
+      }
+
+      $quizzes = $quizModel->query(
+        'SELECT id, title, curriculum_track, quiz_type, placement_location,
+                is_optional, duration_minutes, is_published, updated_at
+         FROM quizzes ORDER BY updated_at DESC, id DESC'
+      );
+      $data['quizzes'] = is_array($quizzes) ? $quizzes : [];
+      $courseRows = $quizModel->query('SELECT id, title FROM courses ORDER BY title ASC');
+      $data['courses'] = is_array($courseRows) ? $courseRows : [];
+      $reviewRows = $quizModel->query(
+        "SELECT a.id AS answer_id, a.attempt_id, a.question_id, a.answer_text,
+                a.word_count, a.audio_response_url, q.question_type, q.prompt_text,
+                q.marks, z.title AS quiz_title, u.firstname, u.lastname, u.email
+         FROM attempt_answers a
+         INNER JOIN questions q ON q.id = a.question_id
+         INNER JOIN quiz_sections s ON s.id = q.section_id
+         INNER JOIN quizzes z ON z.id = s.quiz_id
+         INNER JOIN quiz_attempts t ON t.id = a.attempt_id
+         LEFT JOIN users u ON u.id = t.user_id
+         WHERE t.status = 'submitted'
+           AND q.question_type IN ('essay_writing', 'speaking_card')
+           AND a.score_awarded IS NULL
+         ORDER BY t.submitted_at ASC, a.id ASC"
+      );
+      $data['review_queue'] = is_array($reviewRows) ? $reviewRows : [];
+
+      $editId = $action === 'edit'
+        ? filter_var($id, FILTER_VALIDATE_INT)
+        : ($action === 'save' && $_SERVER['REQUEST_METHOD'] === 'POST'
+          ? filter_var($_POST['quiz_id'] ?? null, FILTER_VALIDATE_INT)
+          : null);
+      if ($editId === false || $editId <= 0) {
+        $editId = $action === 'save' ? null : filter_var($_GET['edit'] ?? null, FILTER_VALIDATE_INT);
+      }
+      if ($editId !== false && $editId !== null && $editId > 0) {
+        $editRows = $quizModel->query('SELECT * FROM quizzes WHERE id = :id LIMIT 1', ['id' => $editId]);
+        if (!empty($editRows)) {
+          $data['edit_quiz'] = $editRows[0];
+          if (!($action === 'save' && $_SERVER['REQUEST_METHOD'] === 'POST')) {
+            $data['definition_json'] = json_encode(
+              $builder->definitionForQuiz((int)$editId),
+              JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+            );
+          }
+        } else {
+          $data['errors'][] = 'The selected quiz could not be found.';
+        }
+      }
+    } catch (\InvalidArgumentException $error) {
+      $data['errors'][] = $error->getMessage();
+      error_log('Quiz builder validation failed: ' . $error->getMessage());
+    } catch (\Throwable $error) {
+      error_log('Quiz builder failed: ' . $error->getMessage());
+      $data['errors'][] = 'The quiz could not be processed. Check the server log and try again.';
+    }
+
+    $this->view('admin/quiz-builder', $data);
+  }
+
   # -----| Quizzes() | -----
   public function quizzes($action = null, $id = null) {
     if (!Auth::logged_in()) {
@@ -2814,6 +3339,7 @@ class Admin extends Controller {
     $user_id = Auth::getId();
     $exam = new \Model\Exam();
     $course = new \Model\Course();
+    $quiz_setting = new \Model\Exam_quiz_setting();
 
     $data = [];
     $data['title'] = "Quizzes";
@@ -2825,13 +3351,31 @@ class Admin extends Controller {
     if ($action == 'delete' && $_SERVER['REQUEST_METHOD'] == 'POST') {
       $row = $exam->first(['id'=>$id, 'user_id'=>$user_id]);
       if ($row) {
-        $exam->delete($row->id);
-        message("Quiz deleted successfully!");
+        try {
+          $exam->transaction(function () use ($exam, $quiz_setting, $row) {
+            if ($quiz_setting->schemaReady()) {
+              $quiz_setting->deleteForExam((int)$row->id);
+            }
+            $exam->delete($row->id);
+          });
+          message("Quiz deleted successfully!");
+        } catch (\Throwable $error) {
+          error_log('Quiz deletion failed: ' . $error->getMessage());
+          message('The quiz could not be deleted. Please try again.');
+        }
       }
       redirect('admin/quizzes');
     }
 
     $data['rows'] = $exam->query("select * from exam where user_id = :user_id order by id desc", ['user_id'=>$user_id]);
+    if ($quiz_setting->schemaReady()) {
+      $data['rows'] = $quiz_setting->attachToExams($data['rows']);
+    } elseif (is_array($data['rows'])) {
+      foreach ($data['rows'] as $row) {
+        $row->quiz_type = 'exam';
+        $row->location_context = 'course_end';
+      }
+    }
     $data['courses'] = $course->findAll();
 
     $this->view('admin/quizzes',$data);

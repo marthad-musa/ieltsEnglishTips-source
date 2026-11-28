@@ -37,6 +37,16 @@ class Courses extends Controller {
     $rows = $course->where(['approved'=>1,'published'=>1], 'desc');
     $data['rows'] = array_reverse($rows);
 
+    $quiz_setting = new \Model\Exam_quiz_setting();
+    $data['public_quizzes'] = [];
+    if ($quiz_setting->schemaReady()) {
+      try {
+        $data['public_quizzes'] = $quiz_setting->publishedByLocation('random', 'courses');
+      } catch (\PDOException $error) {
+        error_log('Courses pop quizzes unavailable: ' . $error->getMessage());
+      }
+    }
+
     # ...| READ The Course Data
     // $data['row'] = $row = $course->first(['slug'=>$slug]);
 

@@ -210,6 +210,14 @@
               <span>Quizzes</span>
             </a>
           </li>
+          <?php if ((int)($uid->role_id ?? 0) === 3): ?>
+            <li class="nav-item">
+              <a class="nav-link" href="<?=ROOT?>/admin/quiz-builder">
+                <i class="bi bi-tools fs-6"></i>
+                <span>Quiz Builder</span>
+              </a>
+            </li>
+          <?php endif; ?>
         <?php // endif;?>
         <!-- End QUIZZES Page Nav -->
           

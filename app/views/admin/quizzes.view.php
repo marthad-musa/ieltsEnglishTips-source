@@ -21,6 +21,8 @@
                 <th>#</th>
                 <th>Title</th>
                 <th>Course</th>
+                <th>Quiz Type</th>
+                <th>Location Rule</th>
                 <th>Status</th>
                 <th>Action</th>
               </tr>
@@ -31,6 +33,9 @@
                   <td><?=esc($row->id)?></td>
                   <td><?=esc($row->exam_title)?></td>
                   <td><?=esc($row->course_id)?></td>
+                  <?php $quiz_definition = \Model\Quiz_type::definition($row->quiz_type ?? 'exam'); ?>
+                  <td><?=esc($quiz_definition['label'] ?? 'Exam')?></td>
+                  <td><?=esc($quiz_definition['location_label'] ?? 'At the end of a course')?></td>
                   <td><?=esc($row->exam_status ?? 'Created')?></td>
                   <td>
                     <a href="<?=ROOT?>/admin/exams/edit/<?=$row->id?>" class="btn btn-sm btn-secondary">Edit</a>

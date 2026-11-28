@@ -35,6 +35,27 @@
 
     <div class="container-fluid p-5 bg-light">
 
+      <?php if (!empty($public_quizzes)): ?>
+        <div class="row g-3 mb-4">
+          <?php foreach ($public_quizzes as $public_quiz): ?>
+            <div class="col-md-6 col-lg-4">
+              <div class="card h-100">
+                <div class="card-body">
+                  <span class="badge text-bg-success mb-2">Free pop quiz</span>
+                  <h2 class="h5"><?=esc($public_quiz->exam_title ?? 'Pop quiz')?></h2>
+                  <?php if (!empty($public_quiz->exam_description)): ?>
+                    <p class="text-muted"><?=esc($public_quiz->exam_description)?></p>
+                  <?php endif; ?>
+                  <a class="btn btn-primary rounded-pill" href="<?=ROOT?>/exam/take/<?=esc($public_quiz->id)?>">
+                    Try free quiz
+                  </a>
+                </div>
+              </div>
+            </div>
+          <?php endforeach; ?>
+        </div>
+      <?php endif; ?>
+
       <div class="row">
 
         <?php if (!empty($rows)): ?>
@@ -80,6 +101,11 @@
                     <p class="btn btn-md btn-primary rounded-pill">
                       <a class="read-more text-white" href="<?=ROOT?>/<?=$read_more_route?>">Read more..</a>
                     </p>
+                  <?php endif; ?>
+                  <?php if (in_array($row->slug ?? '', ['ielts-intensive-course', 'headway-curriculum'], true)): ?>
+                    <a class="btn btn-primary rounded-pill float-end" href="<?=ROOT?>/assessment?course=<?=rawurlencode($row->slug)?>">Try a Test</a>
+                  <?php else: ?>
+                    <a class="btn btn-primary rounded-pill float-end" href="<?=ROOT?>/evaluation?course=<?=rawurlencode($row->slug)?>">Placement assessment</a>
                   <?php endif; ?>
                 </div>
               </div>

@@ -140,7 +140,8 @@
           <p class="">
             Join thousands of students who achieved their target scores.
           </p>
-          <a href="<?=ROOT?>/signup" class="read-more"><span>Register now!</span><i class="bi bi-arrow-right"></i></a>
+          <a href="<?=ROOT?>/evaluation" class="read-more"><span>Start placement assessment</span><i class="bi bi-arrow-right"></i></a>
+          <p class="small text-muted mt-2">Assessment is completed before course enrollment.</p>
         </div>
 
       </div>
@@ -311,6 +312,9 @@
                       <a class="read-more text-white" href="<?=ROOT?>/<?=$read_more_route?>">Read more..</a>
                     </p>
                   <?php endif; ?>
+                  <?php if (in_array($row->slug ?? '', ['ielts-intensive-course', 'headway-curriculum'], true)): ?>
+                    <a class="btn btn-primary rounded-pill float-end" href="<?=ROOT?>/assessment?course=<?=rawurlencode($row->slug)?>">Try a Test</a>
+                  <?php endif; ?>
                 </div>
               </div>
             </div>
@@ -360,6 +364,47 @@
 
   </section>
   <!-- -------| ./Faculty Section\. |------- -->
+
+  <?php if (!empty($public_quizzes) || !empty($skill_public_quizzes)): ?>
+    <section class="section light-background">
+      <div class="container">
+        <div class="section-title">
+          <span class="badge text-bg-success">Free pop quiz</span>
+          <h2>Try a quick quiz</h2>
+          <p>Take a short, open practice quiz to check your skills.</p>
+        </div>
+        <div class="row g-3">
+          <?php foreach ($public_quizzes as $public_quiz): ?>
+            <div class="col-md-6 col-lg-4">
+              <div class="card h-100">
+                <div class="card-body">
+                  <h3 class="h5"><?=esc($public_quiz->exam_title ?? 'Pop quiz')?></h3>
+                  <?php if (!empty($public_quiz->exam_description)): ?>
+                    <p class="text-muted"><?=esc($public_quiz->exam_description)?></p>
+                  <?php endif; ?>
+                  <a class="btn btn-primary rounded-pill" href="<?=ROOT?>/exam/take/<?=esc($public_quiz->id)?>">
+                    Try free quiz
+                  </a>
+                </div>
+              </div>
+            </div>
+          <?php endforeach; ?>
+          <?php foreach (($skill_public_quizzes ?? []) as $skill_quiz): ?>
+            <div class="col-md-6 col-lg-4">
+              <div class="card h-100">
+                <div class="card-body">
+                  <?php if (!empty($skill_quiz->instructions)): ?>
+                    <p class="text-muted"><?= esc($skill_quiz->instructions) ?></p>
+                  <?php endif; ?>
+                  <?= renderQuizCtaLink($skill_quiz) ?>
+                </div>
+              </div>
+            </div>
+          <?php endforeach; ?>
+        </div>
+      </div>
+    </section>
+  <?php endif; ?>
 
   <!-- Call to Action -->
   <section data-aos="fade-up" data-aos-delay="100" class="hero section">
