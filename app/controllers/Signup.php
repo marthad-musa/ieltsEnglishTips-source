@@ -64,6 +64,13 @@ class Signup extends Controller {
                 if ($user_id < 1) {
                   throw new \RuntimeException('User creation did not return an ID.');
                 }
+                (new \Model\Admin_activity())->record(
+                  'User',
+                  $user_id,
+                  trim((string)$_POST['firstname'] . ' ' . (string)$_POST['lastname']),
+                  'Created',
+                  $user_id
+                );
 
                 foreach ($data['assessment_submissions'] as $submission) {
                   if (is_array($submission) && !empty($submission['skill']) && !empty($submission['answers'])) {
@@ -84,6 +91,14 @@ class Signup extends Controller {
           }
         } else {
           $user->insert($_POST);
+          $newUserId = (int)$user->lastInsertId();
+          (new \Model\Admin_activity())->record(
+            'User',
+            $newUserId,
+            trim((string)$_POST['firstname'] . ' ' . (string)$_POST['lastname']),
+            'Created',
+            $newUserId
+          );
           message("Your profile was successfully created! Please, login.");
           redirect('login');
         }

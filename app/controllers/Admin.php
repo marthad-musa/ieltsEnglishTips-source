@@ -81,6 +81,112 @@ class Admin extends Controller {
     $data['exams'] = $exams = $course->findAll();
     # ---| ./Test Details
 
+    $data['dashboard_courses'] = [];
+    $data['dashboard_quizzes'] = [];
+    $data['dashboard_users'] = [];
+    $data['dashboard_activity'] = [];
+    $data['activity_log_ready'] = false;
+    $data['dashboard_data_error'] = null;
+
+    try {
+      $database = new \Database();
+      $courseRows = $database->query(
+        'SELECT id, title AS name, create_date AS created_at, approved, published
+         FROM courses
+         ORDER BY create_date DESC, id DESC'
+      );
+      foreach (is_array($courseRows) ? $courseRows : [] as $row) {
+        if ((int)$row->published === 1 && (int)$row->approved === 1) {
+          $row->status = 'Published';
+          $row->status_class = 'bg-success';
+        } elseif ((int)$row->published === 1) {
+          $row->status = 'Rejected';
+          $row->status_class = 'bg-danger';
+        } elseif ((int)$row->approved === 1) {
+          $row->status = 'Approved';
+          $row->status_class = 'bg-primary';
+        } else {
+          $row->status = 'Created';
+          $row->status_class = 'bg-warning text-dark';
+        }
+        $data['dashboard_courses'][] = $row;
+      }
+
+      $legacyQuizRows = $database->query(
+        'SELECT id, exam_title AS name, exam_created_on AS created_at,
+                exam_status, approved, published, disabled
+         FROM exam
+         ORDER BY exam_created_on DESC, id DESC'
+      );
+      foreach (is_array($legacyQuizRows) ? $legacyQuizRows : [] as $row) {
+        if ((int)$row->disabled === 1) {
+          $row->status = 'Disabled';
+          $row->status_class = 'bg-secondary';
+        } elseif ((int)$row->published === 1 && (int)$row->approved === 1) {
+          $row->status = 'Published';
+          $row->status_class = 'bg-success';
+        } elseif ((int)$row->approved === 1) {
+          $row->status = 'Approved';
+          $row->status_class = 'bg-primary';
+        } else {
+          $row->status = trim((string)$row->exam_status) ?: 'Created';
+          $row->status_class = 'bg-warning text-dark';
+        }
+        $row->source = 'Exam';
+        $data['dashboard_quizzes'][] = $row;
+      }
+
+      $skillQuizModel = new \Model\Quiz();
+      if ($skillQuizModel->schemaReady()) {
+        $skillQuizRows = $database->query(
+          'SELECT id, title AS name, created_at, is_published
+           FROM quizzes
+           ORDER BY created_at DESC, id DESC'
+        );
+        foreach (is_array($skillQuizRows) ? $skillQuizRows : [] as $row) {
+          $row->status = (int)$row->is_published === 1 ? 'Published' : 'Draft';
+          $row->status_class = (int)$row->is_published === 1 ? 'bg-success' : 'bg-warning text-dark';
+          $row->source = 'Quiz';
+          $data['dashboard_quizzes'][] = $row;
+        }
+      } else {
+        $data['quiz_schema_ready'] = false;
+      }
+      usort($data['dashboard_quizzes'], function ($left, $right) {
+        $leftTime = strtotime((string)($left->created_at ?? '')) ?: 0;
+        $rightTime = strtotime((string)($right->created_at ?? '')) ?: 0;
+        return $rightTime <=> $leftTime;
+      });
+
+      $userRows = $database->query(
+        'SELECT id, CONCAT(firstname, " ", lastname) AS name, date AS created_at, role_id
+         FROM users
+         ORDER BY date DESC, id DESC'
+      );
+      foreach (is_array($userRows) ? $userRows : [] as $row) {
+        if ((int)$row->role_id === 3) {
+          $row->status = 'Admin';
+          $row->status_class = 'bg-danger';
+        } elseif ((int)$row->role_id === 2) {
+          $row->status = 'Teacher';
+          $row->status_class = 'bg-primary';
+        } else {
+          $row->status = 'Student';
+          $row->status_class = 'bg-success';
+        }
+        $data['dashboard_users'][] = $row;
+      }
+
+      $activityModel = new \Model\Admin_activity();
+      $data['activity_log_ready'] = $activityModel->schemaReady();
+      if ($data['activity_log_ready']) {
+        $data['dashboard_activity'] = $activityModel->recent();
+      }
+    } catch (\PDOException $error) {
+      error_log('Admin dashboard data could not be loaded: ' . $error->getMessage());
+      $data['dashboard_data_error'] = 'Some dashboard tables could not be loaded. Verify that required database migrations have been applied.';
+    }
+
     $data['title'] = "Dashboard";
 
     $this->view('admin/dashboard',$data);
@@ -876,6 +982,13 @@ class Admin extends Controller {
                 if ($exam_id <= 0) {
                   throw new \RuntimeException('Exam creation did not return an ID.');
                 }
+                (new \Model\Admin_activity())->record(
+                  'Quiz',
+                  $exam_id,
+                  (string)$exam_data['exam_title'],
+                  'Created',
+                  (int)$exam_data['created_by']
+                );
                 $quiz_setting->save(
                   $exam_id,
                   $assignment['quiz_type'],
@@ -1550,6 +1663,13 @@ class Admin extends Controller {
           $_POST['slug'] = $slug;
 
           $course->insert($_POST);
+          (new \Model\Admin_activity())->record(
+            'Course',
+            (int)$course->lastInsertId(),
+            (string)$_POST['title'],
+            'Created',
+            (int)$user_id
+          );
 
           /**
            * To fetch the very LAST Course inserted by THIS EXACT USER

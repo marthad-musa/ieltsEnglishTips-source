@@ -70,6 +70,13 @@ class QuizBuilderService {
           if ($savedQuizId <= 0) {
             throw new \RuntimeException('The quiz could not be saved.');
           }
+          (new \Model\Admin_activity())->record(
+            'Quiz',
+            $savedQuizId,
+            (string)$quizData['title'],
+            (int)$quizData['is_published'] === 1 ? 'Published' : 'Draft',
+            (int)\Model\Auth::getId()
+          );
         }
 
         foreach ($sections as $section) {
