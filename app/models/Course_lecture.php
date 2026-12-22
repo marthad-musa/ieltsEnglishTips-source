@@ -100,6 +100,13 @@ class Course_lecture extends Model {
         'extensions' => ['pdf' => ['application/pdf']],
         'max_size' => 26214400,
       ],
+      'presentation' => [
+        'extensions' => [
+          'ppt' => ['application/vnd.ms-powerpoint', 'application/x-ole-storage'],
+          'pptx' => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'],
+        ],
+        'max_size' => 52428800,
+      ],
     ];
 
     if (!isset($rules[$item_type])
@@ -138,6 +145,21 @@ class Course_lecture extends Model {
     $mime = $finfo->file($file['tmp_name']);
     if (!in_array($mime, $rules[$item_type]['extensions'][$extension], true)) {
       return ['path' => null, 'error' => 'The uploaded file content does not match its file type.'];
+    }
+    if ($extension === 'pptx') {
+      if (!class_exists('\ZipArchive')) {
+        return ['path' => null, 'error' => 'PPTX validation is unavailable on this server. Enable PHP Zip support.'];
+      }
+      $archive = new \ZipArchive();
+      if ($archive->open($file['tmp_name']) !== true) {
+        return ['path' => null, 'error' => 'The uploaded PPTX file is invalid.'];
+      }
+      $valid_presentation = $archive->locateName('[Content_Types].xml') !== false
+        && $archive->locateName('ppt/presentation.xml') !== false;
+      $archive->close();
+      if (!$valid_presentation) {
+        return ['path' => null, 'error' => 'The uploaded PPTX file is not a valid presentation.'];
+      }
     }
     if ($extension === 'pdf') {
       $handle = fopen($file['tmp_name'], 'rb');

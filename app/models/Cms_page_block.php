@@ -79,7 +79,7 @@ class Cms_page_block extends Model {
     return false;
   }
 
-  public static function sanitizeRichText($html) {
+  public static function sanitizeRichText($html, $allow_text_formatting = false) {
     if (!class_exists('\DOMDocument')) {
       return null;
     }
@@ -102,7 +102,7 @@ class Cms_page_block extends Model {
       return null;
     }
 
-    self::sanitizeChildren($root, $dom);
+    self::sanitizeChildren($root, $dom, $allow_text_formatting);
     $clean = '';
     foreach ($root->childNodes as $child) {
       $clean .= $dom->saveHTML($child);
@@ -110,11 +110,17 @@ class Cms_page_block extends Model {
     return $clean;
   }
 
-  private static function sanitizeChildren(\DOMNode $parent, \DOMDocument $dom) {
+  private static function sanitizeChildren(\DOMNode $parent, \DOMDocument $dom, $allow_text_formatting = false) {
     $allowed_tags = [
       'a', 'blockquote', 'br', 'code', 'em', 'h2', 'h3', 'h4', 'hr',
       'li', 'ol', 'p', 'strong', 'u', 'ul',
     ];
+    if ($allow_text_formatting) {
+      $allowed_tags = array_merge(
+        $allowed_tags,
+        ['h1', 'h5', 'h6', 'span', 'table', 'tbody', 'thead', 'tfoot', 'tr', 'td', 'th']
+      );
+    }
     $remove_with_contents = ['iframe', 'object', 'script', 'style', 'svg', 'math'];
 
     foreach (iterator_to_array($parent->childNodes) as $child) {
@@ -134,7 +140,7 @@ class Cms_page_block extends Model {
       }
 
       if (!in_array($tag, $allowed_tags, true)) {
-        self::sanitizeChildren($child, $dom);
+        self::sanitizeChildren($child, $dom, $allow_text_formatting);
         while ($child->firstChild) {
           $parent->insertBefore($child->firstChild, $child);
         }
@@ -143,15 +149,25 @@ class Cms_page_block extends Model {
       }
 
       $href = $tag === 'a' ? self::safeLink($child->getAttribute('href')) : false;
+      $font_size = '';
+      if ($allow_text_formatting && $tag === 'span'
+        && preg_match('/^\s*font-size\s*:\s*(\d{1,3}(?:\.\d{1,2})?(?:px|pt|em|rem|%))\s*;?\s*$/i', $child->getAttribute('style'), $font_size_match)
+        && (float)$font_size_match[1] > 0
+        && (float)$font_size_match[1] <= 72) {
+        $font_size = $font_size_match[1];
+      }
       while ($child->attributes->length > 0) {
         $child->removeAttributeNode($child->attributes->item(0));
+      }
+      if ($tag === 'span' && $font_size !== '') {
+        $child->setAttribute('style', 'font-size:' . $font_size);
       }
       if ($tag === 'a' && $href !== false && $href !== '') {
         $child->setAttribute('href', $href);
         $child->setAttribute('rel', 'nofollow noopener noreferrer');
       }
 
-      self::sanitizeChildren($child, $dom);
+      self::sanitizeChildren($child, $dom, $allow_text_formatting);
     }
   }
 

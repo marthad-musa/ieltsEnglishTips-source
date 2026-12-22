@@ -47,6 +47,8 @@ class Course_meta extends Model {
   # -----| AfterSELECT Functions |-----
   protected function get_lecture($rows) {
     $db = new \Database();
+    $material_model = new Course_lecture_material();
+    $materials_available = $material_model->schemaReady();
     if (!empty($rows[0]->unid)) {
       # ...| TRUE Block
       foreach ($rows as $key => $row) {
@@ -54,6 +56,11 @@ class Course_meta extends Model {
         $lectures = $db->query($query,['unid'=>$row->unid]);
         if (!empty($lectures)) {
           # ...| TRUE Block
+          foreach ($lectures as $lecture) {
+            $lecture->materials = $materials_available && (int)($lecture->disabled ?? 0) === 0
+              ? $material_model->forLecture($lecture->id)
+              : [];
+          }
           $rows[$key]->lectures_row = $lectures;
         }
         # ---| ./IF(Category)

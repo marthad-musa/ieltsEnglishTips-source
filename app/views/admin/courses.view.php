@@ -644,6 +644,9 @@
     // ---| ./Show_Tab()
 
     function send_data(obj) {
+      if (window.tinymce) {
+        window.tinymce.triggerSave();
+      }
       var myform = new FormData();
       for (key in obj){
         myform.append(key,obj[key]);
@@ -730,7 +733,7 @@
           if (obj.data_type == "get-meta") {
             // ...| GET-Meta Block
             var obj_name = tab.replace("-","_");
-            window[obj_name].handle_result(obj.data);
+            window[obj_name].handle_result(obj.data, obj.published_quizzes || []);
           }
           // ---|./IF/ELSE/IF(Data_type)
         }
@@ -1994,6 +1997,21 @@
         `;
 
         document.querySelector('.'+section).appendChild(mydiv);
+        var materials_panel = document.createElement('div');
+        materials_panel.className = 'w-100 lesson-materials border rounded p-3 mt-3';
+        materials_panel.innerHTML = '<h6>Additional lesson materials</h6><input type="hidden" name="materials_present_lecture_' + item_input_index + '_lesson_' + item_input_index + '_curriculum_' + obj.index + '" value="1"><div class="lesson-material-list"></div><button type="button" class="btn btn-outline-primary btn-sm lesson-material-add"><i class="bi bi-plus-circle me-1"></i>Add material</button>';
+        mydiv.appendChild(materials_panel);
+        mydiv.dataset.sectionIndex = String(obj.index);
+        mydiv.dataset.lessonIndex = String(item_input_index);
+        mydiv.dataset.materialCount = '0';
+        materials_panel.querySelector('.lesson-material-add').addEventListener('click', function(event) {
+          event.preventDefault();
+          event.stopPropagation();
+          lecture.material_add_new(mydiv, {});
+        });
+        (Array.isArray(obj.materials) ? obj.materials : []).forEach(function(material) {
+          lecture.material_add_new(mydiv, material);
+        });
         var article_editor = mydiv.querySelector('.lesson-article-content');
         article_editor.value = obj.content_html || '';
         var type_select = mydiv.querySelector('select[name^="item_type_"]');
@@ -2066,8 +2084,9 @@
               target: article_editor,
               menubar: false,
               height: 220,
-              plugins: 'lists link',
-              toolbar: 'undo redo | bold italic | bullist numlist | link',
+              plugins: 'lists link table',
+              toolbar: 'undo redo | blocks fontsize | bold italic underline | bullist numlist | link table',
+              font_size_formats: '12px 14px 16px 18px 24px 32px',
               setup: function(editor) {
                 editor.on('change keyup', function() {
                   something_changed({target: article_editor});
@@ -2148,7 +2167,8 @@
       },
       // ---| ./Tab_Action()
       
-      handle_result: function(result) {
+      handle_result: function(result, quizzes = []) {
+        lecture.publishedQuizzes = Array.isArray(quizzes) ? quizzes : [];
         lecture.load_inputs(result);
       },
       // ---| ./Handle_Result()
@@ -2193,6 +2213,7 @@
               duration_minutes:data[i].duration_minutes || "",
               is_preview:data[i].is_preview || 0,
               content_html:data[i].content_html || "",
+              materials:data[i].materials || [],
             });
             // ---| ./Lecture\. |---
           }
@@ -2201,6 +2222,178 @@
         // ---| ./IF/ELSE(Data)
       },
       // ---| ./Load_Inputs()
+
+      publishedQuizzes: [],
+
+      material_add_new: function(lesson_element, material) {
+        var section_index = lesson_element.dataset.sectionIndex;
+        var lesson_index = lesson_element.dataset.lessonIndex;
+        var material_index = Number(lesson_element.dataset.materialCount || 0);
+        lesson_element.dataset.materialCount = String(material_index + 1);
+        var prefix = 'material_';
+        var suffix = '_lecture_' + material_index + '_lesson_' + lesson_index + '_curriculum_' + section_index;
+        var item = document.createElement('div');
+        item.className = 'lesson-material-item border-top mt-3 pt-3';
+        item.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <strong>Material ${material_index + 1}</strong>
+            <span class="d-flex gap-1">
+              <button type="button" class="btn btn-sm btn-outline-secondary lesson-material-up" aria-label="Move material up"><i class="bi bi-arrow-up"></i></button>
+              <button type="button" class="btn btn-sm btn-outline-secondary lesson-material-down" aria-label="Move material down"><i class="bi bi-arrow-down"></i></button>
+            <button type="button" class="btn btn-sm btn-outline-danger lesson-material-remove">Remove</button>
+            </span>
+          </div>
+          <input type="hidden" name="${prefix}id${suffix}" value="">
+          <input type="hidden" class="lesson-material-order" name="${prefix}order${suffix}" value="${material_index}">
+          <label class="form-label">Material type</label>
+          <select class="form-select lesson-material-type" name="${prefix}type${suffix}">
+            <option value="video">Video</option>
+            <option value="audio">Audio</option>
+            <option value="presentation">PowerPoint / presentation</option>
+            <option value="pdf">PDF / assignment</option>
+            <option value="link">Website link</option>
+            <option value="quiz">Published course exam</option>
+            <option value="article">Authored article</option>
+          </select>
+          <label class="form-label mt-2">Material title</label>
+          <input class="form-control lesson-material-title" name="${prefix}title${suffix}" maxlength="255" required>
+          <div class="lesson-material-file-group mt-2">
+            <label class="form-label">File</label>
+            <input type="file" class="form-control lesson-material-file" name="${prefix}file${suffix}">
+            <div class="small text-muted lesson-material-current-file"></div>
+          </div>
+          <div class="lesson-material-url-group mt-2" hidden>
+            <label class="form-label">Website URL (HTTP or HTTPS)</label>
+            <input type="url" class="form-control" name="${prefix}url${suffix}" maxlength="2048">
+          </div>
+          <div class="lesson-material-quiz-group mt-2" hidden>
+            <label class="form-label">Published legacy exam for this course</label>
+            <select class="form-select" name="${prefix}quiz_id${suffix}">
+              <option value="">Select a published exam</option>
+            </select>
+          </div>
+          <div class="lesson-material-article-group mt-2" hidden>
+            <label class="form-label">Article content</label>
+            <textarea class="form-control lesson-material-article"></textarea>
+          </div>
+          <label class="form-check mt-2">
+            <input type="checkbox" class="form-check-input" value="1" name="${prefix}is_preview${suffix}">
+            <span class="form-check-label">Available as a public preview</span>
+          </label>
+        `;
+
+        var list = lesson_element.querySelector('.lesson-material-list');
+        list.appendChild(item);
+        var hiddenId = item.querySelector('input[type="hidden"]');
+        hiddenId.value = material.id || '';
+        item.querySelector('.lesson-material-title').value = material.title || '';
+        var typeSelect = item.querySelector('.lesson-material-type');
+        typeSelect.value = material.material_type || 'video';
+        item.querySelector('input[name="' + prefix + 'url' + suffix + '"]').value = material.external_url || '';
+        item.querySelector('input[type="checkbox"]').checked = Number(material.is_preview) === 1;
+        var quizSelect = item.querySelector('select[name="' + prefix + 'quiz_id' + suffix + '"]');
+        lecture.publishedQuizzes.forEach(function(quiz) {
+          var option = document.createElement('option');
+          option.value = quiz.id;
+          option.textContent = quiz.exam_title;
+          quizSelect.appendChild(option);
+        });
+        quizSelect.value = material.quiz_id || '';
+        var currentFile = item.querySelector('.lesson-material-current-file');
+        if (material.file_url) {
+          var fileLink = document.createElement('a');
+          fileLink.href = material.file_url;
+          fileLink.target = '_blank';
+          fileLink.rel = 'noopener';
+          fileLink.textContent = 'Open current file';
+          currentFile.appendChild(fileLink);
+        }
+
+        var article = item.querySelector('.lesson-material-article');
+        var articleId = 'lesson_material_article_' + section_index + '_' + lesson_index + '_' + material_index;
+        article.id = articleId;
+        article.name = prefix + 'content_html' + suffix;
+        article.value = material.content_html || '';
+        var updateMaterialFields = function() {
+          var type = typeSelect.value;
+          var isFile = ['video', 'audio', 'presentation', 'pdf'].includes(type);
+          item.querySelector('.lesson-material-file-group').hidden = !isFile;
+          item.querySelector('.lesson-material-url-group').hidden = type !== 'link';
+          item.querySelector('.lesson-material-quiz-group').hidden = type !== 'quiz';
+          item.querySelector('.lesson-material-article-group').hidden = type !== 'article';
+          item.querySelector('.lesson-material-file').accept = {
+            video: '.mp4,.webm,.ogv',
+            audio: '.mp3,.m4a,.wav,.ogg,.oga',
+            presentation: '.ppt,.pptx',
+            pdf: '.pdf'
+          }[type] || '';
+          if (type === 'article' && window.tinymce && !window.tinymce.get(articleId)) {
+            window.tinymce.init({
+              target: article,
+              menubar: false,
+              height: 260,
+              plugins: 'lists link table',
+              toolbar: 'undo redo | blocks fontsize | bold italic underline | bullist numlist | link table',
+              font_size_formats: '12px 14px 16px 18px 24px 32px',
+              setup: function(editor) {
+                editor.on('change keyup', function() {
+                  something_changed({target: article});
+                });
+              }
+            });
+          }
+        };
+        typeSelect.addEventListener('change', function(event) {
+          updateMaterialFields();
+          something_changed(event);
+        });
+        item.querySelector('.lesson-material-remove').addEventListener('click', function(event) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (window.tinymce && window.tinymce.get(articleId)) {
+            window.tinymce.get(articleId).remove();
+          }
+          item.remove();
+          lecture.refresh_material_positions(list);
+          something_changed(event);
+        });
+        item.querySelector('.lesson-material-up').addEventListener('click', function(event) {
+          event.preventDefault();
+          event.stopPropagation();
+          var previous = item.previousElementSibling;
+          if (previous) {
+            list.insertBefore(item, previous);
+            lecture.refresh_material_positions(list);
+            something_changed(event);
+          }
+        });
+        item.querySelector('.lesson-material-down').addEventListener('click', function(event) {
+          event.preventDefault();
+          event.stopPropagation();
+          var next = item.nextElementSibling;
+          if (next) {
+            list.insertBefore(next, item);
+            lecture.refresh_material_positions(list);
+            something_changed(event);
+          }
+        });
+        item.querySelectorAll('input, select, textarea').forEach(function(field) {
+          field.addEventListener('change', function(event) {
+            something_changed(event);
+          });
+        });
+        updateMaterialFields();
+        lecture.refresh_material_positions(list);
+      },
+
+      refresh_material_positions: function(list) {
+        Array.from(list.children).forEach(function(item, index) {
+          item.querySelector('.lesson-material-order').value = String(index);
+          item.querySelector('strong').textContent = 'Material ' + (index + 1);
+          item.querySelector('.lesson-material-up').disabled = index === 0;
+          item.querySelector('.lesson-material-down').disabled = index === list.children.length - 1;
+        });
+      },
 
       tab_dragstart: function(e) {
         lecture.item_to_drag = e.currentTarget;

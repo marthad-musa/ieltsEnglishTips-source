@@ -326,7 +326,7 @@
                             : '';
                           $article_html = '';
                           if ($is_preview && $item_type === 'article' && !empty($lecture->content_html)) {
-                            $article_html = \Model\Cms_page_block::sanitizeRichText($lecture->content_html);
+                            $article_html = \Model\Cms_page_block::sanitizeRichText($lecture->content_html, true);
                           }
                         ?>
                         <div class="lesson-item curriculum-item">
@@ -379,6 +379,59 @@
                           <?php else: ?>
                             <span class="text-muted"><i class="bi bi-lock" aria-hidden="true"></i> Enrolled learners</span>
                           <?php endif; ?>
+                          <?php foreach (($lecture->materials ?? []) as $material): ?>
+                            <?php
+                              $material_type = $material->material_type ?? '';
+                              $material_preview = (int)($material->is_preview ?? 0) === 1;
+                              $material_accessible = $material_preview
+                                || !empty($can_manage_course)
+                                || !empty($can_mark_lesson_complete);
+                              $material_file_url = !empty($material->file)
+                                ? ROOT . '/admin/lesson_material_media/' . (int)$material->id
+                                : '';
+                              $material_article = $material_type === 'article' && $material_accessible
+                                ? \Model\Cms_page_block::sanitizeRichText($material->content_html ?? '', true)
+                                : '';
+                            ?>
+                            <div class="lesson-material mt-3 ps-3 border-start">
+                              <strong><?=esc($material->title)?></strong>
+                              <?php if ($material_accessible): ?>
+                                <?php if ($material_type === 'video' && $material_file_url): ?>
+                                  <video class="w-100 mt-2" controls preload="none">
+                                    <source src="<?=esc($material_file_url)?>" type="<?=esc([
+                                      'mp4' => 'video/mp4',
+                                      'webm' => 'video/webm',
+                                      'ogv' => 'video/ogg',
+                                    ][strtolower(pathinfo((string)$material->file, PATHINFO_EXTENSION))] ?? 'video/mp4')?>">
+                                    Your browser does not support video playback.
+                                  </video>
+                                <?php elseif ($material_type === 'audio' && $material_file_url): ?>
+                                  <audio class="w-100 mt-2" controls preload="none">
+                                    <source src="<?=esc($material_file_url)?>" type="<?=esc([
+                                      'mp3' => 'audio/mpeg',
+                                      'm4a' => 'audio/mp4',
+                                      'wav' => 'audio/wav',
+                                      'ogg' => 'audio/ogg',
+                                      'oga' => 'audio/ogg',
+                                    ][strtolower(pathinfo((string)$material->file, PATHINFO_EXTENSION))] ?? 'audio/mpeg')?>">
+                                    Your browser does not support audio playback.
+                                  </audio>
+                                <?php elseif ($material_type === 'pdf' && $material_file_url): ?>
+                                  <a class="btn btn-sm btn-outline-primary mt-2" href="<?=esc($material_file_url)?>" target="_blank" rel="noopener">View or download PDF</a>
+                                <?php elseif ($material_type === 'presentation' && $material_file_url): ?>
+                                  <a class="btn btn-sm btn-outline-primary mt-2" href="<?=esc($material_file_url)?>">Download presentation</a>
+                                <?php elseif ($material_type === 'link' && !empty($material->external_url)): ?>
+                                  <a class="btn btn-sm btn-outline-primary mt-2" href="<?=esc($material->external_url)?>" target="_blank" rel="noopener noreferrer">Open website</a>
+                                <?php elseif ($material_type === 'quiz' && !empty($material->quiz_id)): ?>
+                                  <a class="btn btn-sm btn-outline-primary mt-2" href="<?=ROOT?>/exam/take/<?= (int)$material->quiz_id ?>">Take course exam</a>
+                                <?php elseif ($material_type === 'article' && $material_article !== ''): ?>
+                                  <div class="lesson-article-content mt-2"><?=$material_article?></div>
+                                <?php endif; ?>
+                              <?php else: ?>
+                                <span class="text-muted ms-2"><i class="bi bi-lock" aria-hidden="true"></i> Enrolled learners</span>
+                              <?php endif; ?>
+                            </div>
+                          <?php endforeach; ?>
                         </div>
                       <?php endforeach; ?>
                     </div>

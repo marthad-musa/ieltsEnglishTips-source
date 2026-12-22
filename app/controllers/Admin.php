@@ -1807,10 +1807,13 @@ class Admin extends Controller {
         if (!empty($_POST['data_type']) && $_POST['data_type'] == "get-meta") {
           # ...| Get-Meta Process Block
           $course_meta = new \Model\Course_meta();
+          $material_model = new \Model\Course_lecture_material();
+          $materials_available = $material_model->schemaReady();
 
           $rows = $course_meta->where(['course_id'=>$_POST['course_id'],'disabled'=>0]);
 
           $info['data'] = [];
+          $info['published_quizzes'] = [];
           if ($rows) {
             # ...| TRUE Block
             $course_lecture = new \Model\Course_lecture;
@@ -1825,6 +1828,14 @@ class Admin extends Controller {
                   $row_lectures[$vid_key]->file = !empty($vid_row->file)
                     ? ROOT . '/admin/lesson_media/' . (int)$vid_row->id
                     : '';
+                  $row_lectures[$vid_key]->materials = $materials_available
+                    ? $material_model->forLecture($vid_row->id)
+                    : [];
+                  foreach ($row_lectures[$vid_key]->materials as $material) {
+                    $material->file_url = !empty($material->file)
+                      ? ROOT . '/admin/lesson_material_media/' . (int)$material->id
+                      : '';
+                  }
                 }
                 # ---| ./FOREACH(ROW Lectures)
 
@@ -1837,6 +1848,17 @@ class Admin extends Controller {
             $info['data'] = $rows;
           }
           # ---| ./IF(ROWS)
+
+          if ($materials_available) {
+            $quiz_model = new \Model\Exam();
+            $info['published_quizzes'] = $quiz_model->query(
+              "SELECT `id`, `exam_title` FROM `exam`
+               WHERE `course_id` = :course_id
+                 AND `approved` = 1 AND `published` = 1 AND `disabled` = 0
+               ORDER BY `exam_title` ASC, `id` ASC",
+              ['course_id' => (int)$_POST['course_id']]
+            ) ?: [];
+          }
 
           $info['data_type'] = "get-meta";
 
@@ -1969,6 +1991,11 @@ class Admin extends Controller {
                 $lecture_data_new_files = [];
                 $lecture_data_index = [];
                 $uploaded_lesson_files = [];
+                $material_data = [];
+                $material_model = new \Model\Course_lecture_material();
+                $has_material_fields = false;
+                $has_material_sets = false;
+                $materials_available = $material_model->schemaReady();
 
                 foreach ($_POST as $key => $value) {
                   /**
@@ -2031,8 +2058,27 @@ class Admin extends Controller {
                     $lecture_data_content[$matches[2]][$matches[1]] = (string)$value;
                   }
 
+                  if (preg_match('/^material_(type|title|url|quiz_id|content_html|id|is_preview|order)_lecture_([0-9]+)_lesson_([0-9]+)_curriculum_([0-9]+)$/', $key, $matches)) {
+                    $has_material_fields = true;
+                    $material_data[$matches[4]][$matches[3]][$matches[2]][$matches[1]] = is_scalar($value)
+                      ? trim((string)$value)
+                      : '';
+                  }
+                  if (preg_match('/^materials_present_lecture_[0-9]+_lesson_[0-9]+_curriculum_[0-9]+$/', $key)) {
+                    $has_material_sets = true;
+                  }
                 }
                 # ---| ./FOREACH()
+
+                if ($has_material_fields && !$materials_available) {
+                  $info['errors'] = [
+                    'curriculum' => 'Apply the course lecture materials migration before adding materials. No curriculum data was changed.',
+                  ];
+                  $info['data'] = "The lesson materials database migration is required.";
+                  $info['data_type'] = "save";
+                  echo json_encode($info);
+                  return;
+                }
 
                 foreach ($lecture_data_types as $section_index => $section_types) {
                   foreach ($section_types as $item_index => $item_type) {
@@ -2047,7 +2093,7 @@ class Admin extends Controller {
                       echo json_encode($info);
                       return;
                     }
-                    $sanitized_html = \Model\Cms_page_block::sanitizeRichText($article_html);
+                    $sanitized_html = \Model\Cms_page_block::sanitizeRichText($article_html, true);
                     if ($sanitized_html === null) {
                       $info['errors'] = ['curriculum' => 'Article sanitization is unavailable. Enable PHP DOM support before saving article lessons.'];
                       $info['data'] = "The lesson article could not be safely sanitized.";
@@ -2060,6 +2106,29 @@ class Admin extends Controller {
                 }
 
                 foreach ($_FILES as $new_key => $file) {
+                  if (preg_match('/^material_file_lecture_([0-9]+)_lesson_([0-9]+)_curriculum_([0-9]+)$/', $new_key, $matches)
+                    && !empty($file['name'])) {
+                    $material_index = $matches[1];
+                    $lesson_index = $matches[2];
+                    $section_index = $matches[3];
+                    $material_type = $material_data[$section_index][$lesson_index][$material_index]['type'] ?? '';
+                    $upload = $course_lecture->store_lesson_upload($file, $material_type);
+                    if ($upload['error'] !== null) {
+                      foreach ($uploaded_lesson_files as $uploaded_path) {
+                        if (is_file($uploaded_path)) {
+                          unlink($uploaded_path);
+                        }
+                      }
+                      $info['errors'] = ['curriculum' => $upload['error']];
+                      $info['data'] = "Please choose a valid material file and try again.";
+                      $info['data_type'] = "save";
+                      echo json_encode($info);
+                      return;
+                    }
+                    $material_data[$section_index][$lesson_index][$material_index]['uploaded_file'] = $upload['path'];
+                    $uploaded_lesson_files[] = $upload['path'];
+                    continue;
+                  }
                   if (!preg_match('/^new_file_lecture_([0-9]+)_curriculum_([0-9]+)$/', $new_key, $matches)
                     || empty($file['name'])) {
                     continue;
@@ -2082,6 +2151,125 @@ class Admin extends Controller {
                   }
                   $lecture_data_new_files[$section_index][$item_index] = $upload['path'];
                   $uploaded_lesson_files[] = $upload['path'];
+                }
+
+                $course_lecture_ids = [];
+                $course_lecture_id_rows = $course_lecture->query(
+                    "SELECT DISTINCT `cl`.`id`
+                     FROM `courses_lectures` AS `cl`
+                     INNER JOIN `courses_meta` AS `cm` ON `cm`.`unid` = `cl`.`unid`
+                     WHERE `cm`.`course_id` = :course_id
+                       AND `cm`.`tab` = 'curriculum'
+                       AND `cm`.`disabled` = 0
+                       AND `cl`.`disabled` = 0",
+                    ['course_id' => $id]
+                  ) ?: [];
+                foreach ($course_lecture_id_rows as $course_lecture_id_row) {
+                  $course_lecture_ids[] = (int)$course_lecture_id_row->id;
+                }
+                foreach ($material_data as $section_materials) {
+                  foreach ($section_materials as $lesson_materials) {
+                    foreach ($lesson_materials as &$material_values) {
+                      $material_type = $material_values['type'] ?? '';
+                      if (!in_array($material_type, ['video', 'audio', 'presentation', 'pdf', 'link', 'quiz', 'article'], true)) {
+                        $material_error = 'Choose a supported lesson material type.';
+                        break 3;
+                      }
+                      $material_title = trim((string)($material_values['title'] ?? ''));
+                      if ($material_title === '' || strlen($material_title) > 255) {
+                        $material_error = 'Each additional material needs a title no longer than 255 characters.';
+                        break 3;
+                      }
+                      $material_values['title'] = $material_title;
+                      $material_id = (int)($material_values['id'] ?? 0);
+                      $existing_material = $material_id > 0
+                        ? $material_model->first(['id' => $material_id])
+                        : null;
+                      if ($material_id > 0 && !$existing_material) {
+                        $material_error = 'A submitted material no longer exists. Reload the course and try again.';
+                        break 3;
+                      }
+                      if ($existing_material) {
+                        if (!in_array((int)$existing_material->lecture_id, $course_lecture_ids, true)) {
+                          $material_error = 'A submitted material does not belong to this course.';
+                          break 3;
+                        }
+                        $material_values['existing_file'] = $existing_material->file;
+                      }
+                      if (in_array($material_type, ['video', 'audio', 'presentation', 'pdf'], true)
+                        && empty($material_values['uploaded_file'])
+                        && empty($material_values['existing_file'])) {
+                        $material_error = 'Choose a file for each video, audio, presentation, or PDF material.';
+                        break 3;
+                      }
+                      if (in_array($material_type, ['video', 'audio', 'presentation', 'pdf'], true)
+                        && empty($material_values['uploaded_file'])) {
+                        $allowed_extensions = [
+                          'video' => ['mp4', 'webm', 'ogv'],
+                          'audio' => ['mp3', 'm4a', 'wav', 'ogg', 'oga'],
+                          'presentation' => ['ppt', 'pptx'],
+                          'pdf' => ['pdf'],
+                        ];
+                        $existing_extension = strtolower(pathinfo((string)$material_values['existing_file'], PATHINFO_EXTENSION));
+                        if (!in_array($existing_extension, $allowed_extensions[$material_type], true)) {
+                          $material_error = 'Upload a file matching the selected material type.';
+                          break 3;
+                        }
+                      }
+                      if ($material_type === 'link') {
+                        $external_url = \Model\Cms_page_block::safeLink($material_values['url'] ?? '');
+                        if ($external_url === false || !preg_match('/^https?:\/\//i', $external_url)
+                          || strlen($external_url) > 2048) {
+                          $material_error = 'Enter a valid HTTP or HTTPS website URL.';
+                          break 3;
+                        }
+                        $material_values['url'] = $external_url;
+                      } elseif ($material_type === 'quiz') {
+                        $quiz_id = (int)($material_values['quiz_id'] ?? 0);
+                        $published_quiz = $quiz_id > 0
+                          ? (new \Model\Exam())->first([
+                            'id' => $quiz_id,
+                            'course_id' => $id,
+                            'approved' => 1,
+                            'published' => 1,
+                            'disabled' => 0,
+                          ])
+                          : null;
+                        if (!$published_quiz) {
+                          $material_error = 'Choose a published legacy exam belonging to this course.';
+                          break 3;
+                        }
+                      } elseif ($material_type === 'article') {
+                        $article_html = (string)($material_values['content_html'] ?? '');
+                        if (strlen($article_html) > 1000000) {
+                          $material_error = 'Article content must be no more than 1 MB.';
+                          break 3;
+                        }
+                        $sanitized_html = \Model\Cms_page_block::sanitizeRichText($article_html, true);
+                        if ($sanitized_html === null) {
+                          $material_error = 'Article sanitization is unavailable. Enable PHP DOM support before saving lesson articles.';
+                          break 3;
+                        }
+                        $material_values['content_html'] = $sanitized_html;
+                      }
+                    }
+                    unset($material_values);
+                    if (isset($material_error)) {
+                      break 2;
+                    }
+                  }
+                }
+                if (isset($material_error)) {
+                  foreach ($uploaded_lesson_files as $uploaded_path) {
+                    if (is_file($uploaded_path)) {
+                      unlink($uploaded_path);
+                    }
+                  }
+                  $info['errors'] = ['curriculum' => $material_error];
+                  $info['data'] = "Please correct the lesson materials and try again.";
+                  $info['data_type'] = "save";
+                  echo json_encode($info);
+                  return;
                 }
 
                 /**
@@ -2198,6 +2386,7 @@ class Admin extends Controller {
 
                           $delete_old_file = false;
                           $old_filename = "";
+                          $saved_lecture_id = 0;
                           if (count($old_lecture_ids) > 0) {
                             # ...| TRUE Block | UPDATE |---
                             $my_old_lecture_ids = array_pop($old_lecture_ids);
@@ -2211,6 +2400,15 @@ class Admin extends Controller {
                               $arr['duration_seconds'] = null;
                             }
                             $course_lecture->update($my_old_lecture_ids, $arr);
+                            $saved_lecture_id = (int)$my_old_lecture_ids;
+                            if ($materials_available && $has_material_sets
+                              && !$this->saveLessonMaterials($saved_lecture_id, $material_data[$key2][$key3] ?? [])) {
+                              $info['errors'] = ['curriculum' => 'Lesson materials could not be saved. No additional materials were changed.'];
+                              $info['data'] = 'The lesson materials could not be saved. Please check the database migration and try again.';
+                              $info['data_type'] = 'save';
+                              echo json_encode($info);
+                              return;
+                            }
 
                             /**
                              * ---------------------------------
@@ -2232,6 +2430,15 @@ class Admin extends Controller {
                             $arr['file'] = $lecture_data_new_files[$key2][$key3] ?? '';
                             $arr['duration_seconds'] = null;
                             $course_lecture->insert($arr);
+                            $saved_lecture_id = (int)$course_lecture->lastInsertId();
+                            if ($materials_available && $has_material_sets
+                              && !$this->saveLessonMaterials($saved_lecture_id, $material_data[$key2][$key3] ?? [])) {
+                              $info['errors'] = ['curriculum' => 'Lesson materials could not be saved. No additional materials were changed.'];
+                              $info['data'] = 'The lesson materials could not be saved. Please check the database migration and try again.';
+                              $info['data_type'] = 'save';
+                              echo json_encode($info);
+                              return;
+                            }
                           }
                           # ---| ./IF/ELSE(Old_IDs)
                         }
@@ -2287,6 +2494,50 @@ class Admin extends Controller {
                     ]);
                   }
 
+                  $total_video_seconds += $duration_seconds;
+                }
+
+                $additional_video_lessons = $materials_available
+                  ? $material_model->query(
+                    "SELECT DISTINCT `m`.`id`, `m`.`file`, `m`.`duration_seconds`
+                     FROM `course_lecture_materials` AS `m`
+                     INNER JOIN `courses_lectures` AS `cl` ON `cl`.`id` = `m`.`lecture_id`
+                     INNER JOIN `courses_meta` AS `cm` ON `cm`.`unid` = `cl`.`unid`
+                     WHERE `cm`.`course_id` = :course_id
+                       AND `cm`.`tab` = 'curriculum'
+                       AND `cm`.`disabled` = 0
+                       AND `cl`.`disabled` = 0
+                       AND `m`.`disabled` = 0
+                       AND `m`.`material_type` = 'video'",
+                    ['course_id' => $id]
+                  )
+                  : [];
+                foreach ($additional_video_lessons ?: [] as $video_lesson) {
+                  $duration_seconds = (int)($video_lesson->duration_seconds ?? 0);
+                  if (empty($video_lesson->file)
+                    || !is_file($video_lesson->file)
+                    || !is_readable($video_lesson->file)) {
+                    if ($duration_seconds > 0) {
+                      $material_model->update($video_lesson->id, ['duration_seconds' => null]);
+                    }
+                    $unmeasured_video_count++;
+                    continue;
+                  }
+                  if ($duration_seconds <= 0) {
+                    if (microtime(true) >= $video_measurement_deadline) {
+                      $unmeasured_video_count++;
+                      continue;
+                    }
+                    $measurement = $course_lecture->measure_video_duration_seconds($video_lesson->file);
+                    if ($measurement['seconds'] === null) {
+                      $unmeasured_video_count++;
+                      continue;
+                    }
+                    $duration_seconds = $measurement['seconds'];
+                    $material_model->update($video_lesson->id, [
+                      'duration_seconds' => $duration_seconds,
+                    ]);
+                  }
                   $total_video_seconds += $duration_seconds;
                 }
 
@@ -2890,6 +3141,76 @@ class Admin extends Controller {
   }
   # ---| ./Lessons()\. | ---
 
+  private function saveLessonMaterials($lecture_id, $materials) {
+    $material_model = new \Model\Course_lecture_material();
+    if (!$material_model->schemaReady()) {
+      return false;
+    }
+
+    try {
+      $old_materials = $material_model->forLecture((int)$lecture_id);
+      $material_model->query(
+        "UPDATE `course_lecture_materials` SET `disabled` = 1
+         WHERE `lecture_id` = :lecture_id",
+        ['lecture_id' => (int)$lecture_id]
+      );
+      $sort_order = 0;
+      usort($materials, function ($left, $right) {
+        return (int)($left['order'] ?? 0) <=> (int)($right['order'] ?? 0);
+      });
+      foreach ($materials as $values) {
+        $type = $values['type'] ?? '';
+        $material_id = (int)($values['id'] ?? 0);
+        $existing = $material_id > 0
+          ? $material_model->first(['id' => $material_id, 'lecture_id' => (int)$lecture_id])
+          : null;
+        $file = in_array($type, ['video', 'audio', 'presentation', 'pdf'], true)
+          ? ($values['uploaded_file'] ?? ($values['existing_file'] ?? null))
+          : null;
+        $row = [
+          'lecture_id' => (int)$lecture_id,
+          'material_type' => $type,
+          'title' => $values['title'],
+          'file' => $file,
+          'duration_seconds' => $type === 'video'
+            && $existing
+            && empty($values['uploaded_file'])
+            && (string)$existing->file === (string)$file
+              ? ($existing->duration_seconds ?? null)
+              : null,
+          'external_url' => $type === 'link' ? $values['url'] : null,
+          'quiz_id' => $type === 'quiz' ? (int)$values['quiz_id'] : null,
+          'content_html' => $type === 'article' ? ($values['content_html'] ?? '') : null,
+          'sort_order' => $sort_order++,
+          'is_preview' => !empty($values['is_preview']) ? 1 : 0,
+          'disabled' => 0,
+        ];
+        if ($existing) {
+          $material_model->update($material_id, $row);
+        } else {
+          $material_model->insert($row);
+        }
+      }
+      $active_materials = $material_model->forLecture((int)$lecture_id);
+      $active_files = array_map(function ($material) {
+        return (string)($material->file ?? '');
+      }, $active_materials);
+      $upload_root = realpath('uploads/courses/lessons');
+      foreach ($old_materials as $old_material) {
+        $old_file = (string)($old_material->file ?? '');
+        $old_path = $old_file !== '' ? realpath($old_file) : false;
+        if ($old_path && $upload_root && dirname($old_path) === $upload_root
+          && !in_array($old_file, $active_files, true) && is_file($old_path)) {
+          unlink($old_path);
+        }
+      }
+      return true;
+    } catch (\PDOException $error) {
+      error_log('Could not save lesson materials: ' . $error->getMessage());
+      return false;
+    }
+  }
+
   public function lesson_media($lesson_id = null) {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'HEAD') {
       http_response_code(405);
@@ -3046,6 +3367,173 @@ class Admin extends Controller {
     }
     if ($remaining > 0) {
       error_log('Curriculum media ended before the declared content length.');
+    }
+    fclose($handle);
+  }
+
+  # -----| Course_Details() | -----
+  public function lesson_material_media($material_id = null) {
+    if ($_SERVER['REQUEST_METHOD'] !== 'GET' && $_SERVER['REQUEST_METHOD'] !== 'HEAD') {
+      http_response_code(405);
+      header('Allow: GET, HEAD');
+      return;
+    }
+
+    $material_model = new \Model\Course_lecture_material();
+    if (!$material_model->schemaReady()) {
+      http_response_code(404);
+      return;
+    }
+    $rows = $material_model->query(
+      "SELECT `m`.*,
+              `c`.`id` AS `course_id`, `c`.`user_id` AS `course_owner_id`,
+              `c`.`approved`, `c`.`published`
+       FROM `course_lecture_materials` AS `m`
+       INNER JOIN `courses_lectures` AS `cl` ON `cl`.`id` = `m`.`lecture_id`
+       INNER JOIN `courses_meta` AS `cm` ON `cm`.`unid` = `cl`.`unid`
+       INNER JOIN `courses` AS `c` ON `c`.`id` = `cm`.`course_id`
+       WHERE `m`.`id` = :material_id
+         AND `m`.`disabled` = 0 AND `cl`.`disabled` = 0
+         AND `cm`.`disabled` = 0 AND `cm`.`tab` = 'curriculum'
+       LIMIT 1",
+      ['material_id' => (int)$material_id]
+    );
+    if (empty($rows) || empty($rows[0]->file)) {
+      http_response_code(404);
+      return;
+    }
+
+    $material = $rows[0];
+    $public_preview = (int)$material->is_preview === 1
+      && (int)$material->approved === 1
+      && (int)$material->published === 1;
+    if (!$public_preview) {
+      if (!Auth::logged_in()) {
+        http_response_code(403);
+        return;
+      }
+      $user_id = Auth::getId();
+      $user = (new \Model\User())->first(['id' => $user_id]);
+      $is_owner = (int)$material->course_owner_id === (int)$user_id;
+      $is_admin = (int)($user->role_id ?? 0) === 3;
+      $is_enrolled = (new \Model\Enrollment())->first([
+        'user_id' => $user_id,
+        'course_id' => $material->course_id,
+        'disabled' => 0,
+      ]);
+      if (!$is_owner && !$is_admin && !$is_enrolled) {
+        http_response_code(403);
+        return;
+      }
+    }
+
+    $file_path = realpath((string)$material->file);
+    $upload_root = realpath('uploads/courses/lessons');
+    if (!$file_path || !$upload_root || dirname($file_path) !== $upload_root || !is_readable($file_path)) {
+      http_response_code(404);
+      return;
+    }
+    $extension = strtolower(pathinfo($file_path, PATHINFO_EXTENSION));
+    $mime_by_extension = [
+      'mp4' => ['video/mp4'],
+      'webm' => ['video/webm'],
+      'ogv' => ['video/ogg'],
+      'mp3' => ['audio/mpeg'],
+      'm4a' => ['audio/mp4', 'audio/x-m4a'],
+      'wav' => ['audio/wav', 'audio/x-wav'],
+      'ogg' => ['audio/ogg', 'application/ogg'],
+      'oga' => ['audio/ogg', 'application/ogg'],
+      'pdf' => ['application/pdf'],
+      'ppt' => ['application/vnd.ms-powerpoint', 'application/x-ole-storage'],
+      'pptx' => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'],
+    ];
+    if (!isset($mime_by_extension[$extension]) || !class_exists('\finfo')) {
+      http_response_code(415);
+      return;
+    }
+    $finfo = new \finfo(FILEINFO_MIME_TYPE);
+    $mime_type = $finfo->file($file_path);
+    if (!in_array($mime_type, $mime_by_extension[$extension], true)) {
+      http_response_code(415);
+      return;
+    }
+    if ($extension === 'pptx') {
+      if (!class_exists('\ZipArchive')) {
+        http_response_code(415);
+        return;
+      }
+      $archive = new \ZipArchive();
+      if ($archive->open($file_path) !== true) {
+        http_response_code(415);
+        return;
+      }
+      $valid_presentation = $archive->locateName('[Content_Types].xml') !== false
+        && $archive->locateName('ppt/presentation.xml') !== false;
+      $archive->close();
+      if (!$valid_presentation) {
+        http_response_code(415);
+        return;
+      }
+    }
+
+    $file_size = filesize($file_path);
+    if ($file_size === false || $file_size < 1) {
+      http_response_code(404);
+      return;
+    }
+    $start = 0;
+    $end = $file_size - 1;
+    $status = 200;
+    if (isset($_SERVER['HTTP_RANGE'])) {
+      if (!preg_match('/^bytes=(\d*)-(\d*)$/', trim($_SERVER['HTTP_RANGE']), $range)
+        || ($range[1] === '' && $range[2] === '')) {
+        http_response_code(416);
+        header('Content-Range: bytes */' . $file_size);
+        return;
+      }
+      if ($range[1] === '') {
+        $start = max(0, $file_size - (int)$range[2]);
+      } else {
+        $start = (int)$range[1];
+        $end = $range[2] !== '' ? min((int)$range[2], $end) : $end;
+      }
+      if ($start > $end || $start >= $file_size) {
+        http_response_code(416);
+        header('Content-Range: bytes */' . $file_size);
+        return;
+      }
+      $status = 206;
+    }
+    $handle = fopen($file_path, 'rb');
+    if (!$handle || fseek($handle, $start) !== 0) {
+      if (is_resource($handle)) {
+        fclose($handle);
+      }
+      error_log('Unable to open or seek a curriculum material file.');
+      http_response_code(404);
+      return;
+    }
+    http_response_code($status);
+    header('Content-Type: ' . $mime_type);
+    header('X-Content-Type-Options: nosniff');
+    header('Accept-Ranges: bytes');
+    header('Cache-Control: private, no-store');
+    header('Content-Disposition: ' . (in_array($extension, ['ppt', 'pptx'], true) ? 'attachment' : 'inline')
+      . '; filename="' . basename($file_path) . '"');
+    header('Content-Length: ' . ($end - $start + 1));
+    if ($status === 206) {
+      header("Content-Range: bytes {$start}-{$end}/{$file_size}");
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+      $remaining = $end - $start + 1;
+      while ($remaining > 0 && !feof($handle)) {
+        $chunk = fread($handle, min(8192, $remaining));
+        if ($chunk === false || $chunk === '') {
+          break;
+        }
+        echo $chunk;
+        $remaining -= strlen($chunk);
+      }
     }
     fclose($handle);
   }

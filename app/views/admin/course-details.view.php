@@ -124,6 +124,27 @@
                                 $homework_links,
                                 JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
                               );
+                              $lesson_materials = [];
+                              foreach (($lecture->materials ?? []) as $lesson_material) {
+                                $lesson_materials[] = [
+                                  'id' => (int)$lesson_material->id,
+                                  'type' => (string)$lesson_material->material_type,
+                                  'title' => (string)$lesson_material->title,
+                                  'file' => !empty($lesson_material->file)
+                                    ? ROOT . '/admin/lesson_material_media/' . (int)$lesson_material->id
+                                    : '',
+                                  'extension' => strtolower(pathinfo((string)($lesson_material->file ?? ''), PATHINFO_EXTENSION)),
+                                  'url' => (string)($lesson_material->external_url ?? ''),
+                                  'quiz_id' => (int)($lesson_material->quiz_id ?? 0),
+                                  'article' => ($lesson_material->material_type ?? '') === 'article'
+                                    ? (\Model\Cms_page_block::sanitizeRichText($lesson_material->content_html ?? '', true) ?? '')
+                                    : '',
+                                ];
+                              }
+                              $lesson_materials_json = json_encode(
+                                $lesson_materials,
+                                JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
+                              );
                             ?>
                             <div class="list-group-item">
                               <button
@@ -139,6 +160,7 @@
                                 data-article="<?=htmlspecialchars((string)($article_html ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')?>"
                                 data-article-text="<?=esc($article_text)?>"
                                 data-homework-links="<?=esc($homework_links_json === false ? '[]' : $homework_links_json)?>"
+                                data-materials="<?=esc($lesson_materials_json === false ? '[]' : $lesson_materials_json)?>"
                               >
                                 <i class="bi <?=in_array($item_type, ['video', 'audio'], true) ? 'bi-play-circle' : 'bi-file-text'?>" aria-hidden="true"></i>
                                 <span>
@@ -195,6 +217,7 @@
             <iframe id="course-pdf" class="course-lesson-pdf" title="Selected lesson PDF" hidden></iframe>
             <a id="course-file-link" class="btn btn-outline-primary" href="#" target="_blank" rel="noopener" hidden>Open lesson material</a>
             <div id="course-article" class="course-lesson-article" hidden></div>
+            <div id="selected-lesson-materials" class="mt-3"></div>
             <p id="selected-lesson-type" class="small text-muted mt-2 mb-0"><?= $promo_video ? 'Course promo video' : 'Select a lesson to begin' ?></p>
             <p id="selected-lesson-description" class="small text-muted mt-2 mb-0"></p>
             <div id="selected-lesson-homework" class="mt-3" aria-live="polite"></div>
@@ -292,6 +315,7 @@
     const type = document.getElementById('selected-lesson-type');
     const description = document.getElementById('selected-lesson-description');
     const homework = document.getElementById('selected-lesson-homework');
+    const additionalMaterials = document.getElementById('selected-lesson-materials');
     const videoSource = document.getElementById('course-video-source');
     const audioSource = document.getElementById('course-audio-source');
     const completionButton = document.getElementById('mark-lesson-complete');
@@ -398,6 +422,7 @@
         fileLink.removeAttribute('href');
         article.hidden = true;
         article.replaceChildren();
+        additionalMaterials.replaceChildren();
         title.textContent = button.dataset.title || 'Selected lesson';
         type.textContent = button.dataset.type || '';
         description.textContent = button.dataset.description || '';
@@ -427,6 +452,86 @@
             anchor.appendChild(optionalBadge);
           }
           homework.appendChild(anchor);
+        });
+
+        let materials = [];
+        try {
+          materials = JSON.parse(button.dataset.materials || '[]');
+        } catch (error) {
+          console.error('Could not read lesson materials.', error);
+        }
+        materials.forEach(function(material) {
+          const item = document.createElement('div');
+          item.className = 'border-top mt-3 pt-3';
+          const heading = document.createElement('h6');
+          heading.textContent = material.title || 'Lesson material';
+          item.appendChild(heading);
+
+          if (material.type === 'video' && material.file) {
+            const player = document.createElement('video');
+            player.className = 'w-100';
+            player.controls = true;
+            player.preload = 'metadata';
+            const source = document.createElement('source');
+            source.src = material.file;
+            source.type = {
+              mp4: 'video/mp4',
+              webm: 'video/webm',
+              ogv: 'video/ogg'
+            }[material.extension] || '';
+            player.appendChild(source);
+            item.appendChild(player);
+          } else if (material.type === 'audio' && material.file) {
+            const player = document.createElement('audio');
+            player.className = 'w-100';
+            player.controls = true;
+            player.preload = 'metadata';
+            const source = document.createElement('source');
+            source.src = material.file;
+            source.type = {
+              mp3: 'audio/mpeg',
+              m4a: 'audio/mp4',
+              wav: 'audio/wav',
+              ogg: 'audio/ogg',
+              oga: 'audio/ogg'
+            }[material.extension] || '';
+            player.appendChild(source);
+            item.appendChild(player);
+          } else if (material.type === 'pdf' && material.file) {
+            const link = document.createElement('a');
+            link.className = 'btn btn-sm btn-outline-primary';
+            link.href = material.file;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.textContent = 'View or download PDF';
+            item.appendChild(link);
+          } else if (material.type === 'presentation' && material.file) {
+            const link = document.createElement('a');
+            link.className = 'btn btn-sm btn-outline-primary';
+            link.href = material.file;
+            link.textContent = 'Download presentation';
+            item.appendChild(link);
+          } else if (material.type === 'link' && material.url) {
+            const link = document.createElement('a');
+            link.className = 'btn btn-sm btn-outline-primary';
+            link.href = material.url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = 'Open website';
+            item.appendChild(link);
+          } else if (material.type === 'quiz' && material.quiz_id) {
+            const link = document.createElement('a');
+            link.className = 'btn btn-sm btn-outline-primary';
+            link.href = '<?=ROOT?>/exam/take/' + encodeURIComponent(material.quiz_id);
+            link.textContent = 'Take course exam';
+            item.appendChild(link);
+          } else if (material.type === 'article' && material.article) {
+            const content = document.createElement('div');
+            content.className = 'course-lesson-article';
+            content.innerHTML = material.article;
+            item.appendChild(content);
+          }
+          additionalMaterials.appendChild(item);
         });
 
         if (format === 'video' && fileUrl) {
