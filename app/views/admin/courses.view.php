@@ -1636,6 +1636,7 @@
         // console.log(obj);
         var id = section.replace("js-","");
         id = id.replaceAll("-","_");
+        var curriculum_index = curriculum[id].inputs_count;
         /**
          * Create a div similar to:
          * myDIV = <div class="js-input input-group mb-3">
@@ -1693,19 +1694,19 @@
             <i class="bi bi-arrows-move"></i>
           </span>
           <span class="col-8 g-3">
-            <input type="text" value="${obj.value}" unid="${obj.unid}" index="${curriculum[id].inputs_count}" name="${obj.name}_${curriculum[id].inputs_count}" class="form-control w-100" placeholder="${obj.placeHolder}" autofocus>
-            <input type="text" value="${obj.description}" name="description_${obj.name}_${curriculum[id].inputs_count}" class="form-control" placeholder="Enter a description">
+            <input type="text" value="${obj.value}" unid="${obj.unid}" index="${curriculum_index}" name="${obj.name}_${curriculum_index}" class="form-control w-100" placeholder="${obj.placeHolder}" autofocus>
+            <input type="text" value="${obj.description}" name="description_${obj.name}_${curriculum_index}" class="form-control" placeholder="Enter a description">
           </span>
           <hr>
           <div>
             <h6 class="fs-6 fontAlido">Lecture&colon;</h6>
-            <div class="col-12 js-lecture-${curriculum.curriculum.inputs_count}">
+            <div class="col-12 js-lecture-${curriculum_index}">
 
             </div>
           </div>
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-3 border-top">
             <span class="small text-muted">Add a lesson to this section</span>
-            <button type="button" onclick="lecture.add_new('js-lecture-${curriculum.curriculum.inputs_count}',{placeHolder:'Enter lecture title',name:'lecture',unid:'${obj.unid}',index:'${curriculum[id].inputs_count}'})" class="btn btn-outline-primary btn-sm rounded-pill px-3 js-lecture-add fontClarity"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i> Add lesson</button>
+            <button type="button" onclick="lecture.add_new('js-lecture-${curriculum_index}',{placeHolder:'Enter lecture title',name:'lecture',unid:'${obj.unid}',index:'${curriculum_index}'})" class="btn btn-outline-primary btn-sm rounded-pill px-3 js-lecture-add fontClarity"><i class="bi bi-plus-circle me-1" aria-hidden="true"></i> Add lesson</button>
           </div>
           <!-- -------| ./FORM Input\. |------- -->
         `;
@@ -1715,7 +1716,7 @@
          * | Add Lectures Input Data if() Available |
          * ------------------------------------------
          */
-        lecture.curriculum_id = curriculum.curriculum.inputs_count;
+        lecture.curriculum_id = curriculum_index;
 
         document.querySelector('.'+section).appendChild(mydiv);
         curriculum[id].inputs_count++;
@@ -1794,6 +1795,9 @@
       // ---| ./Get_Meta()
 
       load_inputs: function(data = []) {
+        lecture.input_counts = Object.create(null);
+        lecture.lecture.inputs_count = 0;
+        lecture.curriculum_id = 0;
         // -----| Curriculum |-----
         // console.log(data);
         if (data.length == 0) {
@@ -1855,7 +1859,7 @@
         inputs_count: 0,
       },
       curriculum_id: 0,
-      prev_curriculum_id: 0,
+      input_counts: Object.create(null),
       item_to_drag: null,
       item_to_drag_to: null,
 
@@ -1883,12 +1887,6 @@
 
         var min = 1;
         min = lecture.lecture.minimum_input;
-
-        if (lecture.prev_curriculum_id != lecture.curriculum_id) {
-          // ...| TRUE Block
-          lecture['lecture'].inputs_count = 0;
-        }
-        // ---| ./IF(Curriculum ID)
 
         /**
          * --------------------------------
@@ -1944,7 +1942,8 @@
           obj.content_html = "";
         }
 
-        var item_input_index = lecture['lecture'].inputs_count;
+        var item_input_index = Number(lecture.input_counts[section] || 0);
+        lecture.input_counts[section] = item_input_index + 1;
         var article_editor_id = 'article_' + obj.index + '_' + item_input_index;
 
         mydiv.innerHTML = `
@@ -2104,9 +2103,6 @@
         });
         update_lesson_format();
         lecture['lecture'].inputs_count++;
-
-        lecture.prev_curriculum_id = lecture.curriculum_id;
-        console.log(lecture['lecture'].inputs_count);
       },
       // ---| ./Add_New()
 
