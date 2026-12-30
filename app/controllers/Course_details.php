@@ -33,7 +33,8 @@ class Course_details extends Controller {
     $data['title'] = "Course Details";
  
     # ...| READ ALL Courses
-    $data['rows'] = array_reverse($course->where(['approved'=>1,'published'=>1], 'desc', 10));
+    $course_rows = $course->where(['approved'=>1,'published'=>1], 'desc', 10);
+    $data['rows'] = is_array($course_rows) ? array_reverse($course_rows) : [];
 
     # ...| READ The Course Data
     $data['row'] = $row = $course->first(['slug'=>$slug]);
@@ -81,7 +82,8 @@ class Course_details extends Controller {
     }
 
     # ...| READ ALL Courses Metas
-    $coursesMetas = array_reverse($course_meta->where(['disabled'=>0,'course_id'=>$row->id ?? null], 'desc'));
+    $course_meta_rows = $course_meta->where(['disabled'=>0,'course_id'=>$row->id ?? null], 'desc');
+    $coursesMetas = is_array($course_meta_rows) ? array_reverse($course_meta_rows) : [];
     if ($coursesMetas) {
       # ...| TRUE Block
       $data['coursesMeta'] = $coursesMetas;

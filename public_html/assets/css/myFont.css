@@ -5,6 +5,7 @@
 @font-face{font-family: Algerian; src: url(../myFonts/ALGER.TTF);}
 @font-face{font-family: Alido; src: url(../myFonts/Alido.otf);}
 @font-face{font-family: Casablanca; src: url(../myFonts/HacenCasablanca.ttf);}
+@font-face{font-family: Cairo; src: url(../myFonts/Cairo.ttf);}
 @font-face{font-family: Clarity; src: url(../myFonts/cleg.ttf);}
 @font-face{font-family: Crevil; src: url(../myFonts/CrevilBlack.otf);}
 @font-face{font-family: DigitalArabia; src: url(../myFonts/HacenDigitalArabiaXL.ttf);}
@@ -33,6 +34,8 @@
 
 
 /* ARABIC Webfont Classes */
+.fontCairo { font-family: Cairo !important;}
+
 .fontCasablanca { font-family: Casablanca !important;}
 
 .fontDigital { font-family: DigitalArabia !important;}

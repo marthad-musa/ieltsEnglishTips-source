@@ -201,7 +201,12 @@ class Course_lecture extends Model {
       return ['seconds' => null, 'error' => 'PHP process execution is unavailable; install and enable FFprobe on the server.'];
     }
 
-    $ffprobe = defined('FFPROBE_BINARY') ? (string)constant('FFPROBE_BINARY') : 'ffprobe';
+    $configured_ffprobe = getenv('FFPROBE_BINARY');
+    $ffprobe = defined('FFPROBE_BINARY')
+      ? (string)constant('FFPROBE_BINARY')
+      : (is_string($configured_ffprobe) && trim($configured_ffprobe) !== ''
+        ? trim($configured_ffprobe)
+        : 'ffprobe');
     $command = escapeshellarg($ffprobe)
       . ' -v error -show_entries format=duration:stream=duration -of json '
       . escapeshellarg($file);

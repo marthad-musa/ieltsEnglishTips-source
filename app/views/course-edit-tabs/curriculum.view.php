@@ -20,7 +20,7 @@
     <!-- ---- Course Objectives ---- -->
     <div class="row bg-light input-group px-4 py-3 my-4">
       <small class="mb-2">Start putting together your course by creating sections&comma;&nbsp;lectures and practice (quizzes, exercises and assignments).</small>
-      <small class="mb-2">Active video lesson lengths are measured on the server with FFprobe. Reading, quiz, and assignment durations are not included in video/content hours.</small>
+      <small class="mb-2">Active video lesson lengths are measured on the server with FFprobe. If it is not on PHP's PATH, set the FFPROBE_BINARY server environment variable to its executable path. A video can still be saved if its duration cannot be measured; video/content hours will remain blank. Reading, quiz, and assignment durations are not included.</small>
       <!-- ---------| JS Curriculum |--------- -->
       <div class="col-sm-12 js-curriculum">
 

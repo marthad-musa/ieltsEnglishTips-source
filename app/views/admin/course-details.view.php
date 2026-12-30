@@ -65,10 +65,10 @@
 
   <section class="section dashboard">
     <div class="row g-4">
-      <div class="col-lg-7">
+      <div class="col-lg-4 col-sm-12">
         <div class="card">
           <div class="card-body">
-            <h2 class="h4"><?=esc($course->title)?></h2>
+            <h2 class="h5 card-title"><?=esc($course->title)?></h2>
             <?php if (!empty($course->description)): ?>
               <p class="text-muted"><?=nl2br(esc($course->description))?></p>
             <?php endif; ?>
@@ -201,7 +201,7 @@
         </div>
       </div>
 
-      <div class="col-lg-5">
+      <div class="col-lg-8 col-sm-12">
         <div class="card course-details-video-panel">
           <div class="card-body">
             <h5 id="selected-lesson-title" class="card-title">Course Details</h5>
